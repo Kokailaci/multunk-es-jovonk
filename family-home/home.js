@@ -13,7 +13,7 @@ const link=(p,href,text)=>{const a=add(p,'a',text);a.href=href;return a;};
 function action(p,txt,click,cls){const b=add(p,'button',txt,cls);b.type='button';b.onclick=click;return b;}
 function result(r){if(r.error)throw r.error;return r.data;}
 class FamilyHome extends HTMLElement {
-  #root; #auth; #epoch=0; #abort; #urls=new Map(); #slots=new Map(); #albums=new Map(); #edit=false; #loaded=false;
+  #root; #auth; #epoch=0; #abort; #urls=new Map(); #slots=new Map(); #albums=new Map(); #edit=false; #loaded=false; #photoLayout=null;
   constructor(){
     super();this.#root=this.attachShadow({mode:'closed'});
   }
@@ -29,6 +29,7 @@ class FamilyHome extends HTMLElement {
   }
   #find(q){return this.#root.querySelector(q);}
   #clear(){
+    this.#photoLayout?.disconnect();this.#photoLayout=null;
     this.#epoch++;this.#abort?.abort();this.#abort=null;this.#loaded=false;
     this.#root.replaceChildren();this.#edit=false;this.#slots.clear();this.#albums.clear();
     for(const entry of this.#urls.values())if(entry.url)URL.revokeObjectURL(entry.url);
@@ -104,21 +105,39 @@ class FamilyHome extends HTMLElement {
     const map=document.createElementNS(svgNS,'svg');
     map.setAttribute('viewBox','0 0 1672 941');map.setAttribute('preserveAspectRatio','none');
     map.setAttribute('class','frame-map');map.setAttribute('aria-hidden','true');tree.append(map);
+    this.#photoLayout?.disconnect();this.#photoLayout=null;
+    const photoLayers=[];
     frames.forEach((pts,i)=>{
       const row=this.#slots.get('frame-'+(i+1)),album=this.#albums.get(albumKey(row));
       if(!this.#valid(album,row.photo_path))return;
       const pad=2, x=Math.min(...pts.map(p=>p[0]))-pad,y=Math.min(...pts.map(p=>p[1]))-pad;
-      const img=document.createElementNS(svgNS,'image');
-      img.setAttribute('x',x);img.setAttribute('y',y);
-      img.setAttribute('width',Math.max(...pts.map(p=>p[0]))-x+pad);img.setAttribute('height',Math.max(...pts.map(p=>p[1]))-y+pad);
+      const w=Math.max(...pts.map(p=>p[0]))-x+pad,h=Math.max(...pts.map(p=>p[1]))-y+pad;
+      const layer=document.createElementNS(svgNS,'svg'),img=document.createElementNS(svgNS,'image');
+      layer.setAttribute('x',x);layer.setAttribute('y',y);
+      layer.setAttribute('width',w);layer.setAttribute('height',h);
+      layer.setAttribute('preserveAspectRatio','none');
+      img.setAttribute('width','100%');img.setAttribute('height','100%');
       img.setAttribute('preserveAspectRatio','xMidYMid slice');
-      img.style.clipPath='polygon('+pts.map(p=>(p[0]/1672*100)+'% '+(p[1]/941*100)+'%').join(',')+')';
-      // Clip geometry defined in the same original artwork space as the six frames.
       const id='family-frame-clip-'+i,clip=document.createElementNS(svgNS,'clipPath'),poly=document.createElementNS(svgNS,'polygon');
-      poly.setAttribute('points',pts.map(p=>p.join(',')).join(' '));clip.id=id;clip.append(poly);map.append(clip,img);
-      img.style.clipPath='';img.setAttribute('clip-path','url(#'+id+')');
+      poly.setAttribute('points',pts.map(p=>p.join(',')).join(' '));clip.id=id;clip.append(poly);
+      const group=document.createElementNS(svgNS,'g');
+      group.setAttribute('clip-path','url(#'+id+')');layer.append(img);group.append(layer);map.append(clip,group);
+      photoLayers.push({layer,w,h});
       void this.#image(row.photo_path).then(url=>{if(url&&img.isConnected)img.setAttribute('href',url);});
     });
+    // The full artwork is stretched to align with the fixed picture-frame corners.
+    // Define each photo's inner viewBox in screen proportions so the photo itself is only cropped.
+    const sizePhotos=()=>{
+      const {width,height}=map.getBoundingClientRect();
+      if(width<=0||height<=0)return;
+      const aspect=(width/1672)/(height/941);
+      for(const {layer,w,h} of photoLayers)layer.setAttribute('viewBox','0 0 '+(w*aspect)+' '+h);
+    };
+    sizePhotos();
+    if(typeof ResizeObserver==='function'&&photoLayers.length){
+      this.#photoLayout=new ResizeObserver(sizePhotos);
+      this.#photoLayout.observe(map);
+    }
     const grid=this.#find('#album-grid');grid.replaceChildren();
     const featured=slotIds.filter(id=>id.startsWith('album-')).map(id=>{
       const row=this.#slots.get(id);
