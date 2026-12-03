@@ -4,17 +4,27 @@ import {frames} from './frames.js';
 const svgNS='http://www.w3.org/2000/svg';
 const creditStyle=`
  footer{position:relative}
- .home-credit{display:inline-flex;align-items:center;justify-content:center;gap:.45rem;
-   max-width:100%;color:var(--gold-light);font:italic 600 1rem/1.35 var(--title-font);
-   letter-spacing:.015em;text-align:center;text-shadow:0 1px 2px #090f0b}
+ .home-credit{display:inline-flex;align-items:center;justify-content:center;gap:clamp(.19rem,1vw,.55rem);
+   height:1.35rem;max-width:100%;color:#e1bc79;font:normal 500 clamp(.74rem,2.4vw,.97rem)/1.35 var(--title-font);
+   text-align:center;white-space:nowrap;text-shadow:0 1px 2px #090f0b}
  .home-credit[hidden]{display:none}
- .home-credit::before,.home-credit::after{content:"";height:1px;width:.9rem;flex:none;
+ .home-credit .signature-ink{display:block;width:clamp(106px,36vw,151px);height:auto;flex:none;overflow:visible}
+ .home-credit::before,.home-credit::after{content:"";height:1px;width:clamp(.45rem,2.8vw,2.6rem);flex:none;
    background:linear-gradient(to right,transparent,var(--gold-mid))}
  .home-credit::after{transform:scaleX(-1)}
  @media(min-width:691px){
-   .home-credit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap}
+   .home-credit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
  }
- @media(max-width:690px){.home-credit{align-self:center;margin-top:.25rem;overflow-wrap:anywhere}}
+ @media(max-width:960px){
+   .home-credit{gap:.3rem}
+   .home-credit .signature-ink{width:clamp(106px,36vw,126px)}
+   .home-credit::before,.home-credit::after{width:.65rem}
+ }
+ @media(min-width:691px) and (max-width:825px){
+   footer:has(.home-credit:not([hidden])){flex-wrap:wrap;row-gap:.2rem}
+   .home-credit{position:static;transform:none;flex-basis:100%;order:3}
+ }
+ @media(max-width:690px){.home-credit{align-self:center;margin-top:.25rem}}
 `;
 const slotIds=[...Array.from({length:6},(_,i)=>'frame-'+(i+1)),...Array.from({length:4},(_,i)=>'album-'+(i+1))];
 const imageName=/^[a-zA-Z0-9._-]+\.(jpe?g|png|webp|gif)$/i;
@@ -68,8 +78,9 @@ class FamilyHome extends HTMLElement {
     const signal=this.#abort.signal;
     let sheets;
     // The attribution is protected data, not part of the public website source.
-    const credit=Promise.resolve().then(()=>this.#auth.db.rpc('family_home_credit').abortSignal(signal))
-      .then(({data,error})=>!error&&typeof data==='string'?data:null).catch(()=>null);
+    const credit=Promise.resolve().then(()=>this.#auth.db.rpc('family_home_signature').abortSignal(signal))
+      .then(({data,error})=>!error&&data&&typeof data.name==='string'&&typeof data.suffix==='string'&&
+        typeof data.ink==='string'&&data.ink.length<10000&&/^[Mhvz0-9 -]+$/.test(data.ink)?data:null).catch(()=>null);
     const art=Promise.all(['latvany-alap.png','parchment.webp','gold-tree.webp','corner-leaves.webp',
       'scenery.webp','compass.webp','ancestry.webp','volumes.webp'].map(file=>{
       const image=new Image();image.src=new URL('./'+file,import.meta.url).href;
@@ -98,9 +109,17 @@ class FamilyHome extends HTMLElement {
     const footer=wrap.querySelector('footer');
     const imprint=document.createElement('span');imprint.className='home-credit';imprint.hidden=true;
     footer.insertBefore(imprint,footer.lastElementChild);
-    void credit.then(text=>{
-      if(!text||!this.#active(n)||!imprint.isConnected)return;
-      imprint.textContent=text;imprint.hidden=false;
+    void credit.then(signature=>{
+      if(!signature||!this.#active(n)||!imprint.isConnected)return;
+      imprint.setAttribute('role','img');
+      imprint.setAttribute('aria-label','By '+signature.name+' '+signature.suffix);
+      add(imprint,'span','By').setAttribute('aria-hidden','true');
+      const svg=document.createElementNS(svgNS,'svg'), ink=document.createElementNS(svgNS,'path');
+      svg.setAttribute('class','signature-ink');svg.setAttribute('viewBox','0 0 267 46');svg.setAttribute('aria-hidden','true');
+      ink.setAttribute('d',signature.ink);ink.setAttribute('fill','currentColor');
+      svg.append(ink);imprint.append(svg);
+      add(imprint,'span',signature.suffix).setAttribute('aria-hidden','true');
+      imprint.hidden=false;
     });
     const menu=this.#find('.family-menu'), pop=this.#find('#family-pop');
     this.#find('.skip').onclick=e=>{
