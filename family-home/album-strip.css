@@ -1,0 +1,37 @@
+/* Each four-card page keeps the existing grid and its responsive sizing. */
+#home-featured{position:relative}
+#album-grid{
+ --home-album-gap:clamp(.7rem,1.36vw,1.5rem);--home-album-columns:4;
+ display:flex;gap:0;min-width:0;overflow:auto;scrollbar-width:none;scroll-snap-type:x mandatory;
+ overscroll-behavior-x:contain;touch-action:pan-x pan-y;
+ padding-block:5px 9px;margin-block:-5px -9px;
+}
+#album-grid[hidden],.home-album-control[hidden]{display:none}
+#album-grid::-webkit-scrollbar{display:none}
+#album-grid .album-page{
+ flex:0 0 100%;min-width:0;display:grid;grid-template-columns:repeat(var(--home-album-columns),minmax(0,1fr));
+ gap:var(--home-album-gap);scroll-snap-align:start;
+}
+#album-grid:focus-visible,#album-grid .album:focus-visible{outline:2px solid var(--gold-dark);outline-offset:-2px}
+.home-album-prev,.home-album-next{
+ position:absolute;z-index:1;top:56%;transform:translateY(-50%);
+ border:1px solid var(--gold-mid);border-radius:50%;width:30px;height:34px;padding:0;
+ background:var(--green-control);color:var(--gold-light);font:1.5rem/1 Georgia,serif;box-shadow:var(--shadow-gold);cursor:pointer;
+}
+.home-album-prev{left:clamp(7px,3vw,55px)}.home-album-next{right:clamp(7px,3vw,55px)}
+.home-album-prev:disabled,.home-album-next:disabled{opacity:.42;cursor:default}
+.home-album-seek{
+ position:absolute;left:35%;bottom:4px;width:30%;height:17px;margin:0;padding:0;
+ appearance:none;background:transparent;cursor:pointer;
+}
+.home-album-seek::-webkit-slider-runnable-track{height:4px;border-radius:10px;background:var(--gold-dark)}
+.home-album-seek::-webkit-slider-thumb{appearance:none;width:24px;height:12px;margin-top:-4px;border:1px solid var(--gold-dark);border-radius:10px;background:var(--gold-light)}
+.home-album-seek::-moz-range-track{height:4px;border-radius:10px;background:var(--gold-dark)}
+.home-album-seek::-moz-range-thumb{width:24px;height:12px;border:1px solid var(--gold-dark);border-radius:10px;background:var(--gold-light)}
+@media(max-width:1110px){.home-album-prev{left:2px}.home-album-next{right:2px}}
+@media(max-width:1040px){#album-grid{--home-album-columns:2}}
+@media(max-width:690px){
+ #album-grid{--home-album-gap:.55rem}
+ .home-album-prev,.home-album-next{width:24px;height:28px;top:auto;bottom:1px;transform:none}
+ .home-album-prev{left:25%}.home-album-next{right:25%}
+}

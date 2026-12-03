@@ -1,6 +1,6 @@
 const key=row=>row.year+':'+row.meeting_no;
 const folder=row=>String(row.year)+(row.meeting_no===1?'':'-'+row.meeting_no);
-const order=(a,b)=>a.year-b.year||(a.event_date||'').localeCompare(b.event_date||'')||a.meeting_no-b.meeting_no;
+export const compareAlbums=(a,b)=>a.year-b.year||(a.event_date||'').localeCompare(b.event_date||'')||a.meeting_no-b.meeting_no;
 const dateFormat=new Intl.DateTimeFormat('hu-HU',{dateStyle:'long',timeZone:'UTC'});
 const make=(parent,tag,className,text)=>{
   const e=document.createElement(tag);if(className)e.className=className;
@@ -11,8 +11,26 @@ const button=(parent,className,text,label)=>{
   if(label)e.setAttribute('aria-label',label);return e;
 };
 
+export async function readAlbumCover(bucket,row,read,active=()=>true,override=null) {
+  const dir=folder(row);
+  const image=/\.(?:png|jpe?g|gif|webp)$/i;
+  const valid=path=>path?.startsWith(dir+'/')&&!path.slice(dir.length+1).includes('/')&&image.test(path);
+  const tried=new Set();
+  for(const path of [override,row.cover_path]){
+    if(!active())return null;
+    if(!valid(path)||tried.has(path))continue;
+    tried.add(path);
+    const cover=await read(path);if(cover)return cover;
+  }
+  if(!active())return null;
+  const result=await bucket.list(dir,{limit:8,sortBy:{column:'created_at',order:'asc'}});
+  if(!active()||result.error)return null;
+  const item=result.data?.find(f=>f.id&&valid(dir+'/'+f.name)&&!tried.has(dir+'/'+f.name));
+  return item?read(dir+'/'+item.name):null;
+}
+
 export function mountChooser(host, {rows,bucket,label,open}) {
-  const events=[...rows].sort(order), cards=[], cached=new Map(), urls=new Set();
+  const events=[...rows].sort(compareAlbums), cards=[], cached=new Map(), urls=new Set();
   const life=new AbortController(), {signal}=life;
   host.replaceChildren();host.hidden=!events.length;
   let live=true, selected=0, sliding=false, slideTimer;
@@ -39,18 +57,11 @@ export function mountChooser(host, {rows,bucket,label,open}) {
   function imageFor(row){
     const id=key(row);if(cached.has(id))return cached.get(id);
     const task=(async()=>{
-      const dir=folder(row), preferred=row.cover_path;
-      if(preferred?.startsWith(dir+'/')&&!preferred.slice(dir.length+1).includes('/')){
-        const result=await bucket.download(preferred);
+      return readAlbumCover(bucket,row,async path=>{
         if(!live)return null;
-        if(!result.error&&result.data)return remember(result.data);
-      }
-      const result=await bucket.list(dir,{limit:8,sortBy:{column:'created_at',order:'asc'}});
-      if(!live||result.error)return null;
-      const item=result.data?.find(f=>f.id&&/\.(?:png|jpe?g|gif|webp)$/i.test(f.name)&&!f.name.includes('/'));
-      if(!item||!live)return null;
-      const original=await bucket.download(dir+'/'+item.name);
-      return live&&!original.error&&original.data?remember(original.data):null;
+        const {data,error}=await bucket.download(path);
+        return live&&!error&&data?remember(data):null;
+      },()=>live);
     })().catch(()=>null);
     cached.set(id,task);return task;
   }

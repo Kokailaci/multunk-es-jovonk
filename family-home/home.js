@@ -1,3 +1,4 @@
+import {compareAlbums,readAlbumCover} from '../meeting-strip/chooser.js?v=albumlista-1';
 import {markup} from './markup.js';
 import {frames} from './frames.js';
 const svgNS='http://www.w3.org/2000/svg';
@@ -13,7 +14,7 @@ const link=(p,href,text)=>{const a=add(p,'a',text);a.href=href;return a;};
 function action(p,txt,click,cls){const b=add(p,'button',txt,cls);b.type='button';b.onclick=click;return b;}
 function result(r){if(r.error)throw r.error;return r.data;}
 class FamilyHome extends HTMLElement {
-  #root; #auth; #epoch=0; #abort; #urls=new Map(); #slots=new Map(); #albums=new Map(); #edit=false; #loaded=false; #photoLayout=null;
+  #root; #auth; #epoch=0; #abort; #urls=new Map(); #slots=new Map(); #albums=new Map(); #edit=false; #loaded=false; #photoLayout=null; #albumObserver; #albumLayout;
   constructor(){
     super();this.#root=this.attachShadow({mode:'closed'});
   }
@@ -30,6 +31,7 @@ class FamilyHome extends HTMLElement {
   #find(q){return this.#root.querySelector(q);}
   #clear(){
     this.#photoLayout?.disconnect();this.#photoLayout=null;
+    this.#albumObserver?.disconnect();this.#albumLayout?.disconnect();
     this.#epoch++;this.#abort?.abort();this.#abort=null;this.#loaded=false;
     this.#root.replaceChildren();this.#edit=false;this.#slots.clear();this.#albums.clear();
     for(const entry of this.#urls.values())if(entry.url)URL.revokeObjectURL(entry.url);
@@ -50,15 +52,15 @@ class FamilyHome extends HTMLElement {
       const db=this.#auth.db;
       const rs=await Promise.all([
         db.from('family_home_slots').select('slot,year,meeting_no,photo_path,revision').abortSignal(signal),
-        db.from('family_meetings').select('year,meeting_no,title,event_date').order('year',{ascending:false}).order('meeting_no').abortSignal(signal),
+        this.#auth.listMeetingAlbums(),
         db.from('family_home_editors').select('user_id').limit(1).abortSignal(signal),
-        Promise.all(['home.css','patina.css'].map(f=>fetch(new URL('./'+f,import.meta.url),{signal}).then(r=>{if(!r.ok)throw Error('Stíluslap');return r.text();}))).then(t=>t.join('\n'))
+        Promise.all(['home.css','patina.css','album-strip.css'].map(f=>fetch(new URL('./'+f,import.meta.url),{signal}).then(r=>{if(!r.ok)throw Error('Stíluslap');return r.text();}))).then(t=>t.join('\n'))
       ]);
       if(!this.#active(n))return;
       const data=result(rs[0]);
       if(!data||data.length!==10||!slotIds.every(id=>data.some(r=>r.slot===id)))return;
       this.#slots=new Map(data.map(r=>[r.slot,r]));
-      this.#albums=new Map(result(rs[1]).map(a=>[albumKey(a),a]));
+      this.#albums=new Map(rs[1].sort(compareAlbums).map(a=>[albumKey(a),a]));
       this.#edit=this.#auth.role==='admin'&&!!result(rs[2]).length;
       // Constructed stylesheets resolve relative assets against the page, so pin the local art URL.
       sheets=rs[3].replace(/url\('([a-z0-9.-]+)'\)/g,(_m,f)=>"url('"+new URL('./'+f,import.meta.url).href+"')");
@@ -138,26 +140,68 @@ class FamilyHome extends HTMLElement {
       this.#photoLayout=new ResizeObserver(sizePhotos);
       this.#photoLayout.observe(map);
     }
-    const grid=this.#find('#album-grid');grid.replaceChildren();
-    const featured=slotIds.filter(id=>id.startsWith('album-')).map(id=>{
-      const row=this.#slots.get(id);
-      return {id,row,a:this.#albums.get(albumKey(row))};
-    }).sort((left,right)=>
-      (left.a?.year??Infinity)-(right.a?.year??Infinity)||
-      (left.a?.meeting_no??0)-(right.a?.meeting_no??0)||
-      left.id.localeCompare(right.id)
-    );
-    for(const {row,a} of featured){
-      const b=action(grid,'',()=>a?this.#auth.showAlbum(a.year,a.meeting_no):location.hash='albumok','album');
-      const cover=add(b,'span',null,'cover');
-      if(this.#valid(a,row.photo_path)){
-        const img=add(cover,'img',null,'cover-image');img.alt='';img.decoding='async';img.hidden=true;
-        void this.#image(row.photo_path).then(url=>{if(url&&img.isConnected){img.src=url;img.hidden=false;}});
-      }
-      const meta=add(b,'span',null,'album-meta');icon(meta,'photo');
-      const words=add(meta,'span');add(words,'span',a?label(a):'Fotóalbumok','album-title');
-      add(words,'span',a?String(a.year):'Összes album','album-sub');icon(meta,'next','next');
+    this.#paintAlbumStrip();
+  }
+  #paintAlbumStrip(){
+    const grid=this.#find('#album-grid'), section=this.#find('#home-featured');
+    const before=grid.scrollLeft, n=this.#epoch, alive=()=>this.#active(n)&&grid.isConnected;
+    this.#albumObserver?.disconnect();this.#albumLayout?.disconnect();
+    for(const node of section.querySelectorAll('.home-album-control'))node.remove();
+    grid.replaceChildren();
+    const rows=[...this.#albums.values()];
+    this.#find('#album-note').hidden=!!rows.length;
+    grid.hidden=!rows.length;
+    if(!rows.length)return;
+    const overrides=new Map();
+    for(const id of slotIds.filter(id=>id.startsWith('album-'))){
+      const slot=this.#slots.get(id), k=albumKey(slot);
+      if(!overrides.has(k)&&this.#valid(this.#albums.get(k),slot.photo_path))overrides.set(k,slot.photo_path);
     }
+    const loads=new Map();
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting&&alive()){
+        observer.unobserve(entry.target);const run=loads.get(entry.target);loads.delete(entry.target);run?.();
+      }
+    },{root:grid,threshold:.01});this.#albumObserver=observer;
+    const groups=[];
+    rows.forEach((a,i)=>{
+      if(i%4===0)groups.push(add(grid,'div',null,'album-page'));
+      const b=action(groups.at(-1),'',()=>this.#auth.openMeetingAlbum(a.year,a.meeting_no),'album');
+      const cover=add(b,'span',null,'cover');
+      const img=add(cover,'img',null,'cover-image');img.alt='';img.decoding='async';img.draggable=false;img.hidden=true;
+      const load=()=>void readAlbumCover(this.#bucket(),a,path=>this.#valid(a,path)?this.#image(path):null,()=>alive()&&img.isConnected,overrides.get(albumKey(a)))
+        .then(url=>{if(url&&alive()&&img.isConnected){img.src=url;img.hidden=false;}}).catch(()=>{});
+      loads.set(b,load);observer.observe(b);
+      b.addEventListener('focus',()=>{if(loads.delete(b)){observer.unobserve(b);load();}});
+      const meta=add(b,'span',null,'album-meta');icon(meta,'photo');
+      const words=add(meta,'span');add(words,'span',label(a),'album-title');
+      add(words,'span',String(a.year),'album-sub');icon(meta,'next','next');
+    });
+    grid.tabIndex=0;grid.setAttribute('role','group');grid.setAttribute('aria-label','Időrendi, görgethető albumválasztó');
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+    const page=()=>Math.min(groups.length-1,Math.max(0,Math.round(grid.scrollLeft/(grid.clientWidth||1))));
+    const go=(i,smooth=true)=>grid.scrollTo({left:groups[Math.max(0,Math.min(i,groups.length-1))].getBoundingClientRect().left-grid.getBoundingClientRect().left+grid.scrollLeft,behavior:smooth&&!reduced.matches?'smooth':'instant'});
+    const back=action(section,'‹',()=>go(page()-1),'home-album-control home-album-prev');
+    const next=action(section,'›',()=>go(page()+1),'home-album-control home-album-next');
+    back.setAttribute('aria-label','Korábbi albumok');next.setAttribute('aria-label','Későbbi albumok');
+    const seek=add(section,'input',null,'home-album-control home-album-seek');seek.type='range';seek.min='0';seek.max=String(groups.length-1);seek.step='1';
+    seek.setAttribute('aria-label','Görgetés a kezdőlap albumjai között');
+    for(const control of [back,next,seek]){control.hidden=groups.length<=1;control.setAttribute('aria-controls',grid.id);}
+    const sync=()=>{
+      if(!alive())return;
+      const i=page();seek.value=String(i);
+      if(rows[i*4])seek.setAttribute('aria-valuetext',rows[i*4].year+' – '+rows[Math.min(rows.length-1,i*4+3)].year);
+      back.disabled=i===0;next.disabled=i===groups.length-1;
+    };
+    seek.oninput=()=>go(Number(seek.value),false);
+    grid.onscroll=sync;
+    grid.onkeydown=e=>{
+      if(e.target!==grid)return;
+      const i={ArrowLeft:page()-1,ArrowRight:page()+1,Home:0,End:groups.length-1}[e.key];
+      if(i!==undefined){e.preventDefault();go(i);}
+    };
+    const resize=new ResizeObserver(sync);this.#albumLayout=resize;resize.observe(grid);
+    grid.scrollLeft=before;sync();
   }
   #dialog(title){
     const dlg=this.#find('#dialog'),p=this.#find('#dialog-body');p.replaceChildren();
