@@ -51,7 +51,7 @@ class FamilyHome extends HTMLElement {
         db.from('family_home_slots').select('slot,year,meeting_no,photo_path,revision').abortSignal(signal),
         db.from('family_meetings').select('year,meeting_no,title,event_date').order('year',{ascending:false}).order('meeting_no').abortSignal(signal),
         db.from('family_home_editors').select('user_id').limit(1).abortSignal(signal),
-        fetch(new URL('./home.css',import.meta.url),{signal}).then(r=>{if(!r.ok)throw Error('Stíluslap');return r.text();})
+        Promise.all(['home.css','patina.css'].map(f=>fetch(new URL('./'+f,import.meta.url),{signal}).then(r=>{if(!r.ok)throw Error('Stíluslap');return r.text();}))).then(t=>t.join('\n'))
       ]);
       if(!this.#active(n))return;
       const data=result(rs[0]);
@@ -60,12 +60,17 @@ class FamilyHome extends HTMLElement {
       this.#albums=new Map(result(rs[1]).map(a=>[albumKey(a),a]));
       this.#edit=this.#auth.role==='admin'&&!!result(rs[2]).length;
       // Constructed stylesheets resolve relative assets against the page, so pin the local art URL.
-      sheets=rs[3].replaceAll("url('latvany-alap.png')", "url('"+new URL('./latvany-alap.png',import.meta.url).href+"')");
+      sheets=rs[3].replace(/url\('([a-z0-9.-]+)'\)/g,(_m,f)=>"url('"+new URL('./'+f,import.meta.url).href+"')");
     }catch{ return; } // Original working home remains visible when this add-on is unavailable.
     const wrap=document.createElement('div');wrap.className='approved-home';
     wrap.innerHTML=markup; // Trusted build-time HTML only. Dynamic captions use textContent.
     const style=document.createElement('style');style.textContent=sheets;this.#root.append(style,wrap);
     const menu=this.#find('.family-menu'), pop=this.#find('#family-pop');
+    this.#find('.skip').onclick=e=>{
+      e.preventDefault();
+      const content=this.#find('#tartalom');
+      content.focus();content.scrollIntoView();
+    };
     menu.onclick=()=>{pop.hidden=!pop.hidden;menu.setAttribute('aria-expanded',String(!pop.hidden));};
     wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden){pop.hidden=true;menu.setAttribute('aria-expanded','false');menu.focus();}});
     this.#find('.bell').onclick=()=>{location.hash='kovetkezo';};
@@ -115,8 +120,15 @@ class FamilyHome extends HTMLElement {
       void this.#image(row.photo_path).then(url=>{if(url&&img.isConnected)img.setAttribute('href',url);});
     });
     const grid=this.#find('#album-grid');grid.replaceChildren();
-    for(let i=1;i<=4;i++){
-      const row=this.#slots.get('album-'+i),a=this.#albums.get(albumKey(row));
+    const featured=slotIds.filter(id=>id.startsWith('album-')).map(id=>{
+      const row=this.#slots.get(id);
+      return {id,row,a:this.#albums.get(albumKey(row))};
+    }).sort((left,right)=>
+      (left.a?.year??Infinity)-(right.a?.year??Infinity)||
+      (left.a?.meeting_no??0)-(right.a?.meeting_no??0)||
+      left.id.localeCompare(right.id)
+    );
+    for(const {row,a} of featured){
       const b=action(grid,'',()=>a?this.#auth.showAlbum(a.year,a.meeting_no):location.hash='albumok','album');
       const cover=add(b,'span',null,'cover');
       if(this.#valid(a,row.photo_path)){
@@ -157,7 +169,8 @@ class FamilyHome extends HTMLElement {
     const names=['felső bal','felső jobb','középső bal','középső jobb','alsó bal','alsó jobb'];
     for(const id of slotIds){
       const album=id.startsWith('album'),n=Number(id.split('-')[1]);
-      const o=add(slot,'option',album?'Kiemelt album '+n:'Fa: '+names[n-1]);o.value=id;
+      const selectedAlbum=album&&this.#albums.get(albumKey(this.#slots.get(id)));
+      const o=add(slot,'option',album?'Kiemelt album '+n+(selectedAlbum?' · '+label(selectedAlbum):''):'Fa: '+names[n-1]);o.value=id;
     }
     const panel=add(p,'div'),msg=add(p,'p');msg.setAttribute('role','status');
     let pickEpoch=0;
