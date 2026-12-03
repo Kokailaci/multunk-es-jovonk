@@ -42,12 +42,22 @@ class FamilyHome extends HTMLElement {
     const auth=window.familyHomeBridge, home=!location.hash||location.hash==='#kezdolap';
     if(auth===this.#auth&&home&&this.#abort)return;
     this.#clear();this.#auth=auth;
-    if(home&&auth){this.#abort=new AbortController();void this.#init(this.#epoch);}
+    if(home&&auth){
+      window.familyHomeStart.begin('loading');
+      this.#abort=new AbortController();
+      const epoch=this.#epoch;
+      void this.#init(epoch).catch(()=>{if(this.#active(epoch))window.familyHomeStart.fail();});
+    }
   };
   #active(n){return n===this.#epoch;}
   async #init(n){
     const signal=this.#abort.signal;
     let sheets;
+    const art=Promise.all(['latvany-alap.png','parchment.webp','gold-tree.webp','corner-leaves.webp',
+      'scenery.webp','compass.webp','ancestry.webp','volumes.webp'].map(file=>{
+      const image=new Image();image.src=new URL('./'+file,import.meta.url).href;
+      return image.decode().catch(()=>{if(file==='latvany-alap.png')return false;});
+    }));
     try{
       const db=this.#auth.db;
       const rs=await Promise.all([
@@ -58,13 +68,13 @@ class FamilyHome extends HTMLElement {
       ]);
       if(!this.#active(n))return;
       const data=result(rs[0]);
-      if(!data||data.length!==10||!slotIds.every(id=>data.some(r=>r.slot===id)))return;
+      if(!data||data.length!==10||!slotIds.every(id=>data.some(r=>r.slot===id)))throw Error('Kezdőlapi beállítások');
       this.#slots=new Map(data.map(r=>[r.slot,r]));
       this.#albums=new Map(rs[1].sort(compareAlbums).map(a=>[albumKey(a),a]));
       this.#edit=this.#auth.role==='admin'&&!!result(rs[2]).length;
       // Constructed stylesheets resolve relative assets against the page, so pin the local art URL.
       sheets=rs[3].replace(/url\('([a-z0-9.-]+)'\)/g,(_m,f)=>"url('"+new URL('./'+f,import.meta.url).href+"')");
-    }catch{ return; } // Original working home remains visible when this add-on is unavailable.
+    }catch{if(this.#active(n))window.familyHomeStart.fail();return;}
     const wrap=document.createElement('div');wrap.className='approved-home';
     wrap.innerHTML=markup; // Trusted build-time HTML only. Dynamic captions use textContent.
     const style=document.createElement('style');style.textContent=sheets;this.#root.append(style,wrap);
@@ -82,8 +92,12 @@ class FamilyHome extends HTMLElement {
     this.#find('#home-logout').onclick=this.#auth.logout;
     this.#find('#upload-open').onclick=()=>this.#edit||this.#auth.role==='admin'?this.#upload():location.hash='albumok';
     this.#find('#upload-open').hidden=this.#auth.role!=='admin'; // Existing upload permission stays untouched.
+    const [tree] = await art;
+    if(!this.#active(n))return;
+    if(tree===false){window.familyHomeStart.fail();return;}
     this.#loaded=true;this.hidden=false;document.body.classList.add('using-approved-home');
     this.#paint();
+    window.familyHomeStart.stop();
   }
   #bucket(){return this.#auth.db.storage.from('family-meeting-photos');}
   async #image(path){
