@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="hu" data-tree-mode="shared">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src https://ociheckltzizunicgako.supabase.co https://cdn.jsdelivr.net; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="theme-color" content="#142d24">
+<title>Családfa · Múltunk és jövőnk</title>
+<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="v2-editor.css">
+<link rel="stylesheet" href="shared-access.css">
+</head>
+<body>
+<header><div class="brand"><img class="brand-mark" src="gold-tree.webp" alt=""><div><strong>Múltunk és jövőnk</strong><small>Összetartozunk</small></div></div><div class="private"><span aria-hidden="true">◇</span> Zárt családfa</div></header>
+<main>
+<section class="intro"><div class="ornament" aria-hidden="true">❦</div><h1>Családfa</h1><p>Nemzedékek és követhető rokoni kapcsolatok.</p></section>
+<section class="panel" aria-label="Interaktív családfa">
+<div class="tools">
+<div class="lookup"><label for="search">Keresés a családfában</label><input id="search" type="search" placeholder="Név keresése…" autocomplete="off" maxlength="160" aria-controls="hits"><ul id="hits" hidden></ul></div>
+<div class="viewtools" aria-label="Nézet vezérlése"><button id="minus" aria-label="Kicsinyítés">−</button><output id="scale" aria-label="Nagyítás mértéke"></output><button id="plus" aria-label="Nagyítás">+</button><button id="fit">Nézetre igazítás</button><button id="toggle-details">Adatlap</button></div>
+</div>
+<div class="branchbar">
+<div class="branchmodes" aria-label="Családfa nézete"><button type="button" data-tree-view="full">Teljes családfa</button><button type="button" data-tree-view="ancestors">Felmenők</button><button type="button" data-tree-view="descendants">Leszármazottak</button></div>
+<div class="branchroot"><span>Kiinduló személy: <strong id="root-name"></strong></span><button type="button" id="set-root">Kijelölt legyen a kiinduló</button><button type="button" id="go-root">Ugrás a kiindulóhoz</button><output id="view-count" aria-label="A látható személyek száma"></output></div>
+</div>
+<div class="workspace">
+<div class="canvas" id="canvas" tabindex="0" aria-label="Mozgatható családfa. A nyílgombokkal mozgatható, a plusz és mínusz gombbal nagyítható."><div id="world"><svg id="links" aria-hidden="true"></svg><div id="cards"></div></div></div>
+<aside aria-label="Személy adatai" class="details" id="details" hidden><button type="button" id="close-details" aria-label="Adatlap bezárása">×</button><div id="person"></div></aside>
+</div>
+<div class="legend"><span><i></i> Szülő–gyermek</span><span><i></i> Párkapcsolat</span><span>Megszakítás: itt a vonalak csak keresztezik egymást.</span><span class="gesture">húzással mozgatható, két ujjal nagyítható</span></div>
+</section>
+<section class="import" aria-label="Családi hozzáférés">
+<p class="notice" id="source" role="status">A családi hozzáférés ellenőrzése…</p>
+<p><button id="v2-open" type="button" class="secondary" hidden>Családfa szerkesztése</button></p>
+<a href="../#csaladfa">Vissza a családi oldalra</a>
+<div hidden><section class="import" aria-labelledby="import-title">
+<div><p class="eyebrow">Agelong Tree</p><h2 id="import-title">Saját családfa kipróbálása</h2><p>Válassz egy UTF-8-as GEDCOM-exportot. A megnyitott fájl és a portrék a böngésződben maradnak, nem töltődnek fel. Új export kiválasztásakor az előnézet cserélődik.</p></div>
+<div class="im-actions"><label class="picker">GEDCOM megnyitása<input id="ged" type="file" accept=".ged,.gedcom,text/plain"></label><label class="picker secondary" id="photos-label" hidden>Fotómappa kiválasztása<input id="photos" type="file" webkitdirectory multiple></label><label class="picker secondary" id="photo-files-label" hidden>Képfájlok kiválasztása<input id="photo-files" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" multiple></label><button id="consent-open" type="button" class="secondary">Adatok mutatása vagy elrejtése</button><button id="demo" class="secondary" hidden>Vissza a mintához</button></div>
+<div class="adminrow" id="adminrow"><label><input id="admin" type="checkbox"> Adminisztrátori próbamód</label><button id="add" type="button" hidden>Új személy</button><small>Csak a mintafán, erre a megtekintésre. A valódi export olvasásra nyílik meg.</small></div>
+<p id="v2-entry"><button id="local-open" type="button" class="secondary">Tartós mentés és GEDCOM-export kipróbálása</button></p>
+<p class="notice" id="local-source" role="status">Most kitalált mintaadatok láthatók.</p><p id="photo-status" role="status" hidden></p>
+<details><summary>Mit mutat meg a próba?</summary><p>Saját exportod megnyitásakor az élő családtagok adatai is látszanak, csak ezen az eszközön. A gombbal helyben elrejtheted vagy ismét megjelenítheted őket. A kifejezetten korlátozottként exportált adatok nem jelennek meg. A fotókhoz válaszd ki az exporttal létrejött <code>.files</code> mappát; csak az egyező, nem korlátozott képfájlok jelennek meg. A próba nem olvas XML- vagy HTML-fájlt, és nem ír vissza az Agelong Tree-be.</p></details>
+</section>
+</div></section>
+<section id="v2-editor" class="import v2-editor" aria-label="Családfa szerkesztése" hidden></section>
+</main>
+<dialog id="consent" aria-labelledby="consent-title">
+<p class="eyebrow">Privát, helyi előnézet</p><h2 id="consent-title">Adatok mutatása vagy elrejtése</h2>
+<p>A pipával csak a saját előnézetedben mutatod a személy adatait. Vedd le a pipát, ha itt is szeretnéd őket elrejteni. Nem történik feltöltés vagy közzététel.</p>
+<label for="consent-filter">Személy keresése</label>
+<input id="consent-filter" type="search" autocapitalize="off" autocomplete="off" maxlength="160" placeholder="Név keresése…">
+<div id="consent-names"></div>
+<div class="edit-actions"><button type="button" id="consent-close">Vissza a családfához</button></div>
+</dialog>
+<dialog id="editor" aria-labelledby="edit-title">
+<form id="edit-form">
+<p class="eyebrow">Adminisztrátori próbamód · mintaadatok</p><h2 id="edit-title">Személy szerkesztése</h2>
+<label>Teljes név <input id="edit-name" required maxlength="160" autocomplete="off"></label>
+<div class="fieldpair"><label>Születési év <input id="edit-born" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4"></label><label>Halálozási év <input id="edit-died" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4"></label></div>
+<label>Új portré vagy fénykép <input type="file" id="edit-photo" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+<label class="remove-photo" id="remove-photo-line" hidden><input type="checkbox" id="remove-photo"> Helyi portré eltávolítása</label>
+<fieldset id="relations"><legend>Kapcsolatok</legend><p>Jelöld be a szülőket, a párokat és a gyermekeket. A jelölés levételével megszűnik az adott kapcsolat a mintában.</p><div id="rel-choices" class="rel-choices"></div></fieldset>
+<p id="edit-error" role="alert"></p>
+<div class="edit-actions"><button type="button" id="cancel" class="secondary">Mégse</button><button type="submit">Mentés a próbanézetben</button></div>
+</form>
+</dialog>
+<footer>Múltunk és jövőnk · Összetartozunk <span>Zárt családi oldal</span></footer>
+<script src="app.js?v=9"></script>
+<script type="module" src="v2-bootstrap.mjs?v=9.1"></script>
+<script type="module" src="shared-session.mjs"></script>
+</body>
+</html>
