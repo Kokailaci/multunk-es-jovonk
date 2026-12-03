@@ -2,6 +2,7 @@ import {compareAlbums,readAlbumCover} from '../meeting-strip/chooser.js?v=albuml
 import {markup} from './markup.js';
 import {frames} from './frames.js';
 const svgNS='http://www.w3.org/2000/svg';
+const validSignaturePng=value=>typeof value==='string'&&value.length<=28000&&/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(value);
 const creditStyle=`
  footer{position:relative}
  .home-credit{display:inline-flex;align-items:center;justify-content:center;gap:clamp(.19rem,1vw,.55rem);
@@ -80,7 +81,7 @@ class FamilyHome extends HTMLElement {
     // The attribution is protected data, not part of the public website source.
     const credit=Promise.resolve().then(()=>this.#auth.db.rpc('family_home_signature').abortSignal(signal))
       .then(({data,error})=>!error&&data&&typeof data.name==='string'&&typeof data.suffix==='string'&&
-        typeof data.ink==='string'&&data.ink.length<10000&&/^[Mhvz0-9 -]+$/.test(data.ink)?data:null).catch(()=>null);
+        (validSignaturePng(data.png)||(typeof data.ink==='string'&&data.ink.length<10000&&/^[Mhvz0-9 -]+$/.test(data.ink)))?data:null).catch(()=>null);
     const art=Promise.all(['latvany-alap.png','parchment.webp','gold-tree.webp','corner-leaves.webp',
       'scenery.webp','compass.webp','ancestry.webp','volumes.webp'].map(file=>{
       const image=new Image();image.src=new URL('./'+file,import.meta.url).href;
@@ -114,10 +115,18 @@ class FamilyHome extends HTMLElement {
       imprint.setAttribute('role','img');
       imprint.setAttribute('aria-label','By '+signature.name+' '+signature.suffix);
       add(imprint,'span','By').setAttribute('aria-hidden','true');
-      const svg=document.createElementNS(svgNS,'svg'), ink=document.createElementNS(svgNS,'path');
+      const svg=document.createElementNS(svgNS,'svg');
       svg.setAttribute('class','signature-ink');svg.setAttribute('viewBox','0 0 267 46');svg.setAttribute('aria-hidden','true');
-      ink.setAttribute('d',signature.ink);ink.setAttribute('fill','currentColor');
-      svg.append(ink);imprint.append(svg);
+      if(validSignaturePng(signature.png)){
+        const image=document.createElementNS(svgNS,'image');
+        image.setAttribute('width','267');image.setAttribute('height','46');
+        image.setAttribute('preserveAspectRatio','xMidYMid meet');
+        image.setAttribute('href','data:image/png;base64,'+signature.png);svg.append(image);
+      }else{
+        const ink=document.createElementNS(svgNS,'path');
+        ink.setAttribute('d',signature.ink);ink.setAttribute('fill','currentColor');svg.append(ink);
+      }
+      imprint.append(svg);
       add(imprint,'span',signature.suffix).setAttribute('aria-hidden','true');
       imprint.hidden=false;
     });
