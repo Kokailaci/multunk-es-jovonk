@@ -5,9 +5,9 @@ let run=null,allowed=false;
 stop.addEventListener('click',()=>{if(run)run.stop=true;stop.disabled=true;});
 async function authorize(){
  if(!db)throw Error('A belépési szolgáltatás nem töltődött be.');
- const {data,error}=await db.auth.getUser();
- if(error||!data?.user)return false;
- const member=await db.from('family_members').select('role,active').eq('user_id',data.user.id).maybeSingle();
+ const {data,error}=await db.auth.getSession();
+ if(error||!data?.session?.user)return false;
+ const member=await db.from('family_members').select('role,active').eq('user_id',data.session.user.id).maybeSingle();
  if(member.error)throw Error('A jogosultság nem ellenőrizhető.');
  return member.data?.active&&member.data.role==='admin';
 }
