@@ -184,3 +184,7 @@ dialog::backdrop{background:#2b1d1388;backdrop-filter:blur(3px)}
 .editor-grid button[aria-pressed=true]{outline:3px solid #536c2b}
 .home-editor select{font:inherit;width:100%;padding:.4rem;margin:.2rem 0 .65rem}
 @media(max-width:690px){.frame-map{width:192.625%;left:-19.45125%}}
+
+.main-nav{flex-wrap:wrap;justify-content:center;row-gap:.2rem}
+.main-nav a{white-space:normal!important;text-align:center}
+@media (max-width:760px){.main-nav{display:flex;flex-wrap:wrap;gap:.18rem .42rem}.main-nav a{font-size:.77rem;line-height:1.25}}

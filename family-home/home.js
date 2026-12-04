@@ -142,8 +142,9 @@ class FamilyHome extends HTMLElement {
     this.#find('#home-access').hidden=this.#auth.role!=='admin';
     this.#find('#home-edit').hidden=!this.#edit;this.#find('#home-edit').onclick=()=>{menu.click();this.#editor();};
     this.#find('#home-logout').onclick=this.#auth.logout;
-    this.#find('#upload-open').onclick=()=>this.#edit||this.#auth.role==='admin'?this.#upload():location.hash='albumok';
-    this.#find('#upload-open').hidden=this.#auth.role!=='admin'; // Existing upload permission stays untouched.
+    const canUploadPhotos=['member','admin'].includes(this.#auth.role);
+    this.#find('#upload-open').onclick=()=>canUploadPhotos&&this.#upload();
+    this.#find('#upload-open').hidden=!canUploadPhotos;
     const [tree] = await art;
     if(!this.#active(n))return;
     if(tree===false){window.familyHomeStart.fail();return;}

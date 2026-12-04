@@ -1,0 +1,28 @@
+:root{--family-header-offset:8rem}
+#meeting-detail,#album-years,.memory-album-head,[data-album-anchor]{scroll-margin-top:var(--family-header-offset)}
+.family-album-index{display:block;width:100%;margin:0;min-width:0}
+.album-filters{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:1rem;margin-bottom:1rem}
+.album-filters label{display:grid;gap:.35rem;font-weight:600;min-width:0}
+.album-filters :is(input,select){min-width:0;width:100%;min-height:44px;padding:.55rem;border:1px solid var(--line,#b28d60);border-radius:.5rem;background:#fff3d4;color:#2d2113;font:inherit;}
+.album-card-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,216px),1fr));gap:1rem;width:100%}
+.album-card{display:flex;flex-direction:column;align-items:start;gap:.32rem;overflow:hidden;padding:.65rem;border:1px solid var(--line,#ab8b59);border-radius:.55rem;text-align:left;background:#f9edcd;color:#3b2a1a;font:inherit;cursor:pointer}
+.album-cover{position:relative;display:grid;place-items:center;aspect-ratio:3/2;width:100%;overflow:hidden;border-radius:.32rem;background:#284332;color:#dfc184;font-size:1.75rem}
+.album-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.album-card:focus-visible,.album-photo-open:focus-visible,.album-cover-action:focus-visible{outline:2px solid #79531f;outline-offset:3px}
+.album-card small{color:#78562d;font-size:.95rem;font-weight:700}
+.album-card strong{font-size:1.09rem}
+.album-state,.album-uploader{display:block;min-width:0;max-width:100%;color:#604521;font-size:.9rem;overflow-wrap:anywhere}
+.album-cover-action,.album-photo-open{display:grid;place-items:center;min-width:0;width:100%;background:#e2d2aa;padding:0;border:1px solid #c7a576;border-radius:.35rem;}
+.album-photo-open{aspect-ratio:4/3;min-height:44px;color:#513819;overflow:hidden}
+.album-photo-open img{width:100%;height:100%;object-fit:cover}
+.album-page-actions{padding:.75rem 0;text-align:center}
+.album-page-actions button{min-height:44px;padding:.45rem .8rem}
+#meeting-lightbox{width:min(96vw,72rem);max-width:96vw;max-height:92dvh;overflow:auto;background:#182c22;color:#f9edcc;border:1px solid #ac8751;border-radius:.45rem}
+#meeting-lightbox[open]{display:flex;flex-direction:column;align-items:center;gap:.55rem}
+#meeting-lightbox .album-dialog-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem}
+#meeting-lightbox .album-dialog-buttons button{font:inherit;min-height:44px;padding:.4rem .65rem;background:#f6e8c3;color:#412d19;border:1px solid #c79d62;border-radius:.3rem;}
+#meeting-lightbox .album-dialog-buttons button:disabled{opacity:.55}
+#meeting-lightbox img{display:block;object-fit:contain;touch-action:pan-y;height:auto;max-height:calc(84dvh - 7rem);max-width:100%}
+#meeting-lightbox img:not([src]){visibility:hidden;height:2rem}
+#meeting-lightbox-status{margin:0;text-align:center}
+@media(max-width:570px){.album-filters{grid-template-columns:1fr}.album-card-grid{grid-template-columns:1fr}#meeting-lightbox img{max-height:calc(81dvh - 9rem)}}
