@@ -238,7 +238,127 @@ function relationGuide(groups,ugraph,from,into,by){
  for(let i=1;i<rows.length;i++)tune(rows[i],true);
  return centers;
 }
+// Compare complete proposals using their actual routes, not just card centers.
+// An unusable route cannot win on compactness alone.
+function placementCost(g){
+ const routes=connectorPaths(g), rebuilt=prepareCrossings(routes);
+ const segs=routeSegments(routes), ranks=['h','v'];
+ let clashes=0, repeated=0, contacts=0, length=0, longest=0;
+ for(const axis of ranks){
+  const list=segs[axis].sort((a,b)=>a.offset-b.offset);
+  for(const [i,a] of list.entries()){
+   const len=a.max-a.min;length+=len;
+   if(axis==='h')longest=Math.max(longest,len);
+   for(let j=i+1;j<list.length&&list[j].offset-a.offset<7.97;j++){
+    const b=list[j];
+    const common=Math.min(a.max,b.max)-Math.max(a.min,b.min);
+    if(a.family!==b.family&&common>3)clashes++;
+    if(a.family===b.family&&common>.02&&Math.abs(a.offset-b.offset)<.003)repeated++;
+   }
+  }
+ }
+ const matching=(a,x)=>rebuilt[a.i].some(s=>s.op===a.op&&s.offset===a.offset&&s.min===a.min&&s.max===a.max&&s.gaps.some(k=>Math.abs(k.at-x)<.003));
+ const cuts=crossings(segs,(a,b)=>{if(!matching(a,b.offset)&&!matching(b,a.offset))contacts++;});
+ const center=id=>g.positions.get(id).x+BOX_W/2;
+ let familyTotal=0, worst=0, excess=0;
+ for(const f of familyUnits(g.families)){
+  const adult=f.adults.map(center), anchor=adult.reduce((s,n)=>s+n,0)/adult.length;
+  const span=Math.max(...adult)-Math.min(...adult);
+  familyTotal+=span;worst=Math.max(worst,span);
+  for(const id of f.children){
+   const dist=Math.abs(center(id)-anchor);
+   worst=Math.max(worst,dist);familyTotal+=dist;excess+=Math.max(0,dist-370)**2/850;
+  }
+ }
+ return {clashes,repeated,contacts,length,worst,cuts,score:clashes*1e7+contacts*1e7+length+.86*g.W+1.6*longest+.95*familyTotal+4*worst+1.9*excess+cuts*320};
+}
+// Horizontal-only refinement: cards keep their topological generation and partners keep their block.
+// Fit each row into disjoint intervals, guided by relatives above, below, and alongside it.
+function compactPlacement(base,seeds,groups,by,families,rel,drawing){
+ const active=groups.size;
+ if(active<3)return base;
+ const pull=new Map([...groups.values()].map(g=>[g,[]]));
+ const sameFamily=(a,b)=>[...a.origin].some(f=>b.origin.has(f));
+ const pullTo=(id,ids,w)=>{
+  const group=groups.get(by.get(id)), members=ids.filter(i=>by.get(i)!==group.unitId);
+  if(!members.length)return;
+  pull.get(group).push({local:group.local.get(id),refs:members.map(i=>{
+   const g=groups.get(by.get(i));return [g,g.local.get(i)];
+  }),w});
+ };
+ for(const f of families){
+  for(const child of f.children)pullTo(child,f.adults,2.4);
+  for(const adult of f.adults)pullTo(adult,f.children,Math.min(3.2,1.3*Math.sqrt(f.children.length)));
+  for(const child of f.children)pullTo(child,f.children,0.42);
+ }
+ for(const [a,b] of rel.s){pullTo(a,[b],3.7);pullTo(b,[a],3.7);}
+ let best=base;
+ const baseline=placementCost(base);let bestCost=baseline.score;
+ const distinct=[...new Set([base,...seeds])];
+ for(const [seedIndex,seed] of distinct.entries()){
+ const order=Array.from(seed.rows,ids=>[...new Set(ids.map(id=>groups.get(by.get(id))))]);
+ const start=new Map([...groups.values()].map(g=>[g,(seed.positions.get(g.ids[0]).x+g.width/2)]));
+ const mid=(Math.min(...start.values())+Math.max(...start.values()))/2;
+ for(const variant of (active>260?(seedIndex?[1]:[0,2]):[0,1,2,3,4,5,6,7,8,9,10,11])){
+  const rows=order.map(row=>[...row]);
+  for(const [g,x] of start)g.at=x-mid;
+  const rowGap=(a,b)=>sameFamily(a,b)?26:variant>=8?36+(variant%3)*8:variant===2||variant===4||variant===6?43:53;
+  function fit(row,iteration){
+   const wish=new Map();
+   for(const g of row){
+    const refs=pull.get(g);
+    let count=0, sum=0;
+    for(const f of refs){
+     const n=f.refs.reduce((x,[peer,local])=>x+peer.at+local,0)/f.refs.length-f.local;
+     const strength=f.w*(variant>3?1+Math.min(3,Math.abs(n-g.at)/(variant>=8?160+(variant%4)*120:variant>5?260:560)):1);
+     count+=strength;sum+=strength*n;
+    }
+    const inertia=variant===0?.34:.53;
+    const w=variant===0?.037:.055;
+    wish.set(g,{n:(sum+inertia*g.at+w*(start.get(g)-mid))/(count+inertia+w+.058),w:count+inertia+w+.058});
+   }
+   if(variant>0&&iteration<(variant>=4?16:9)){
+    // Try nearby row orders, giving stronger preference to preserving branch order in variant 1.
+    const blend=variant===1?.36:variant===2||variant===4?.71:variant===6?.54:variant>=8?.59+(variant%4)*.11:.88;
+    const desired=g=>blend*wish.get(g).n+(1-blend)*g.at;
+    row.sort((a,b)=>desired(a)-desired(b)||a.order-b.order);
+   }
+   const blocks=[],ofs=[];let edge=0;
+   for(const [i,g] of row.entries()){
+    if(i)edge+=rowGap(row[i-1],g);
+    ofs.push(edge+g.width/2);
+    const {n,w}=wish.get(g);blocks.push({l:i,r:i,sum:(n-ofs[i])*w,w});edge+=g.width;
+    while(blocks.length>1){
+     const b=blocks.at(-1),a=blocks.at(-2);
+     if(a.sum/a.w<=b.sum/b.w)break;
+     blocks.pop();a.sum+=b.sum;a.w+=b.w;a.r=b.r;
+    }
+   }
+   for(const b of blocks)for(let i=b.l;i<=b.r;i++)row[i].at=b.sum/b.w+ofs[i];
+  }
+  for(let i=0;i<24;i++){
+   for(const row of (i%2?[...rows].reverse():rows))fit(row,i);
+   if(i===2||i===3||i===5||i===8||i===12||i===15||i===19||i===23){
+    const candidate=drawing(rows), cost=placementCost(candidate);
+    if(cost.score<bestCost&&cost.length<=baseline.length+.01&&candidate.W<=base.W+.01&&cost.worst<=baseline.worst+50&&cost.cuts<=baseline.cuts+1&&cost.clashes<=baseline.clashes&&cost.repeated<=baseline.repeated&&cost.contacts<=baseline.contacts){best=candidate;bestCost=cost.score;}
+   }
+  }
+ }
+ }
+ return best;
+}
+
+const placementCache=new WeakMap();
 function layout(data,root,pattern=0){
+ if(pattern)return computePlacement(data,root,pattern);
+ const key=JSON.stringify([[...data.people.keys()],data.families.map(f=>[f.sourceId,f.adults,f.children])]);
+ const prior=placementCache.get(data);
+ if(prior?.key===key)return prior.geometry;
+ const geometry=computePlacement(data,root,0);
+ placementCache.set(data,{key,geometry});
+ return geometry;
+}
+function computePlacement(data,root,pattern){
  const rel=edges(data.families), sourceIds=[...data.people.keys()];
  if(!orderDAG(sourceIds,rel.child))throw Error('A kapcsolatok kört alkotnak: valaki saját felmenője lenne.');
  const by=new Map(sourceIds.map(id=>[id,id])), units=new Map(sourceIds.map(id=>[id,[id]]));
@@ -395,11 +515,11 @@ function layout(data,root,pattern=0){
   for(const p of pools)for(let i=p.start;i<=p.end;i++)row[i].at=p.sum/p.n+offsets[i]+row[i].width/2;
  }
  for(const g of groups.values())g.initial=g.at;
- function drawing(){
+ function drawing(unitRows=rowsByUnit){
   let min=0,max=0;
   for(const g of groups.values()){min=Math.min(min,g.at-g.width/2);max=Math.max(max,g.at+g.width/2);}
   const rows=[],positions=new Map();
-  for(const [r,row] of rowsByUnit.entries()){
+  for(const [r,row] of unitRows.entries()){
    rows[r]=[];
    for(const g of row)for(const id of g.ids){
     rows[r].push(id);
@@ -415,13 +535,14 @@ function layout(data,root,pattern=0){
   const next=drawing(), score=lineBurden(next);
   if(score<burden){best=next;burden=score;}
  }
+ const seeds=[];
  if(!pattern&&groups.size>=10){
   for(const variant of (groups.size>750?[1]:[1,2])){
-   const next=layout(data,root,variant), score=lineBurden(next);
+   const next=layout(data,root,variant), score=lineBurden(next);seeds.push(next);
    if(score<burden){best=next;burden=score;}
   }
  }
- return best;
+ return pattern||groups.size<3?best:compactPlacement(best,seeds,groups,by,families,rel,drawing);
 }
 function familyUnits(families){
  const groups=new Map();
