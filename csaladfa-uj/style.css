@@ -42,3 +42,8 @@ body>header{background:var(--texture),linear-gradient(90deg,#090f0c74,transparen
 #links path:not(.active-link){opacity:.82}
 #links circle{stroke:#f3dfb9;stroke-width:1}
 #links path.partner.active-link{stroke:#7c521f}
+/* Connector readability only; the site's palette and cards are unchanged. */
+#links path{stroke-width:calc(1.6px * var(--line-weight,1))}
+#links path.active-link{stroke-width:calc(2.4px * var(--line-weight,1))}
+#links circle{r:var(--junction-size,3px);fill:var(--gold-dark)}
+#links circle.active-link{fill:#376044;stroke-width:1}

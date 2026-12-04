@@ -451,19 +451,17 @@ function routeSegments(routes){
  });
  return {h,v,paths};
 }
+const coord=n=>String(Math.round(n*1000)/1000);
 function crossings(segments,visit){
  const {h,v}=segments;
  v.sort((a,b)=>a.offset-b.offset);
  let count=0;
  for(const a of h){
   let low=0,high=v.length;
-  while(low<high){const i=(low+high)>>>1;if(v[i].offset<a.min-.001)low=i+1;else high=i;}
-  for(let i=low;i<v.length&&v[i].offset<=a.max+.001;i++){
+  while(low<high){const i=(low+high)>>>1;if(v[i].offset<a.min-.002)low=i+1;else high=i;}
+  for(let i=low;i<v.length&&v[i].offset<=a.max+.002;i++){
    const b=v[i];
-   // Same family or a shared path belongs to the same visible junction, not a crossover.
-   if(a.i===b.i||(a.family&&a.family===b.family)||a.offset<b.min-.001||a.offset>b.max+.001)continue;
-   const ha=Math.min(b.offset-a.min,a.max-b.offset), vb=Math.min(a.offset-b.min,b.max-a.offset);
-   if(Math.max(ha,vb)<.05)continue;
+   if(a.i===b.i||a.family===b.family||a.offset<b.min-.002||a.offset>b.max+.002)continue;
    count++;if(visit)visit(a,b);
   }
  }
@@ -472,125 +470,190 @@ function crossings(segments,visit){
 function lineBurden(g){
  const segments=routeSegments(connectorPaths(g));let score=0;
  for(const s of segments.h){const dist=s.max-s.min;score+=dist+Math.max(0,dist-3*BOX_W)*1.5;}
- return score+crossings(segments)*140;
+ return score+crossings(segments)*180;
 }
-function crossedRoutes(routes){
- const s=routeSegments(routes), mark=(line,at,r)=>line.gaps.push([at-r,at+r]);
+function prepareCrossings(routes){
+ const s=routeSegments(routes), junctions=new Map();
+ for(const r of routes)if(r.junction){
+  if(!junctions.has(r.family))junctions.set(r.family,[]);
+  junctions.get(r.family).push(r.junction);
+ }
+ const clearance=(line,at)=>{
+  let distance=Math.min(at-line.min,line.max-at);
+  for(const [x,y] of junctions.get(line.family)||[]){
+   const [along,across]=line.op==='H'?[x,y]:[y,x];
+   if(Math.abs(across-line.offset)<.005)distance=Math.min(distance,Math.abs(along-at));
+  }
+  return distance;
+ };
  crossings(s,(a,b)=>{
-  // Keep the vertical branch continuous where possible. Near a true endpoint,
-  // cut the other line rather than making an unrelated crossing look joined.
-  const ha=Math.min(b.offset-a.min,a.max-b.offset),
-   vb=Math.min(a.offset-b.min,b.max-a.offset);
-  const cut=(ha>=10||ha>=vb)?a:b;
-  const clearance=cut===a?ha:vb;
-  mark(cut,cut===a?b.offset:a.offset,Math.min(7,clearance*.72));
+  // Preserve actual family joins and card endpoints. Normally interrupt the horizontal branch.
+  const ha=clearance(a,b.offset), vb=clearance(b,a.offset);
+  const cut=ha>=10||ha>=vb?a:b, room=cut===a?ha:vb;
+  if(room>.02)cut.gaps.push({at:cut===a?b.offset:a.offset,room});
  });
- return routes.map((route,i)=>{
-  const path=s.paths[i];if(!path.some(seg=>seg.gaps?.length))return route;
-  const fmt=n=>String(Math.round(n*100)/100);
-  const make=(seg,n)=>seg.op==='H'?'M'+fmt(n)+' '+fmt(seg.offset):'M'+fmt(seg.offset)+' '+fmt(n);
-  const d=path.map(seg=>{
-   if(seg.op==='M')return 'M'+fmt(seg.x)+' '+fmt(seg.y);
-   if(!seg.gaps.length)return seg.op+fmt(seg.to);
-   const blocks=[];
-   for(const g of seg.gaps.sort((a,b)=>a[0]-b[0])){
-    const last=blocks.at(-1);
-    if(last&&g[0]<=last[1]+.5)last[1]=Math.max(last[1],g[1]);else blocks.push([...g]);
-   }
-   if(seg.start>seg.to)blocks.reverse();
-   return blocks.map(([l,h])=>seg.op+fmt(seg.start<seg.to?l:h)+make(seg,seg.start<seg.to?h:l)).join('')+seg.op+fmt(seg.to);
-  }).join(' ');
-  return {...route,d};
- });
+ return s.paths;
+}
+function gappedPath(path,scale){
+ const d=[];
+ for(const seg of path){
+  if(seg.op==='M'){d.push('M'+coord(seg.x)+' '+coord(seg.y));continue;}
+  const blocks=[];
+  for(const {at,room} of seg.gaps.sort((a,b)=>a.at-b.at)){
+   // A screen-space gap that neither disappears on zoom-out nor blooms on zoom-in.
+   const radius=Math.min(3.4/scale,11,room*.84), l=at-radius, h=at+radius;
+   const last=blocks.at(-1);
+   if(last&&l<=last[1]+.015)last[1]=Math.max(h,last[1]);else blocks.push([l,h]);
+  }
+  const forward=seg.start<seg.to;
+  if(!forward)blocks.reverse();
+  for(const [l,h] of blocks){
+   const end=coord(forward?h:l);
+   d.push(seg.op+coord(forward?l:h),seg.op==='H'?'M'+end+' '+coord(seg.offset):'M'+coord(seg.offset)+' '+end);
+  }
+  d.push(seg.op+coord(seg.to));
+ }
+ return d.join(' ');
 }
 function connectorPaths(g){
- const {positions:p,rel,W}=g, out=[], occupied=new Map(), ports=new Map(), pairSeen=new Set();
+ const {positions:p,W}=g, out=[], occupied=new Map(), reserved=new Map();
  const box=id=>p.get(id), x=id=>box(id).x+BOX_W/2, bottom=r=>TOP+r*ROW_H+BOX_H;
- const corridors=new Map();
- const band=(row,slot)=>bottom(row)+slot;
- const pairKey=(a,b)=>JSON.stringify([a,b].sort());
- // The partners' side edges are used only when there is no intervening card.
- const adjacent=(a,b)=>box(a).r===box(b).r&&Math.abs(box(a).x-box(b).x)<=BOX_W+PERSON_GAP+1;
- const overlap=(a,b)=>a[0]<b[1]+4&&b[0]<a[1]+4;
- function lane(row,type,min,max){
-  const range=type==='start'?[14,20,26,32,38]:type==='through'?[43,49,55,61,67,73,79,85]:[47,53,59,65,71,77];
-  const options=range.map(n=>({n,b:(occupied.get(row+'-'+n)||[]).filter(pair=>overlap([min,max],pair)).length}));
-  options.sort((a,b)=>a.b-b.b||a.n-b.n);
-  const n=options[0].n, id=row+'-'+n;
-  if(!occupied.has(id))occupied.set(id,[]);
-  occupied.get(id).push([min,max]);return band(row,n);
- }
- function bottomX(id,side){
-  const use=ports.get(id)||0;ports.set(id,use+1);
-  return x(id)+(side<0?-1:1)*Math.min(50,13+(use%5)*7);
- }
- const gapPositions=g.rows.map(row=>{
-  const cards=row.map(id=>box(id)).sort((a,b)=>a.x-b.x);
-  return [Math.max(12,cards[0].x-16),...cards.slice(1).map((b,i)=>(b.x+cards[i].x+BOX_W)/2),Math.min(W-12,cards.at(-1).x+BOX_W+16)];
- });
- // Choose a local opening between cards in every intervening generation. No all-tree rail.
- function descend(fromRank,toRank,startX,toX,startY,endY){
-  let d='M'+startX+' '+startY,cx=startX;
-  for(let row=fromRank+1;row<=toRank;row++){
-   const target=(cx+toX)/2;
-   let next=gapPositions[row][0];
-   const score=v=>Math.abs(v-cx)*.6+Math.abs(v-toX)*.4+Math.abs(v-target)*.1+(corridors.get(row+':'+v)||0)*48;
-   for(const candidate of gapPositions[row])if(score(candidate)<score(next))next=candidate;
-   const slot=row+':'+next;corridors.set(slot,(corridors.get(slot)||0)+1);
-   const turn=lane(row-1,'through',Math.min(cx,next),Math.max(cx,next));
-   d+=' V'+turn+' H'+next;cx=next;
-  }
-  return d+' V'+endY+' H'+toX;
- }
- const midpoint=(ids)=>ids.map(x).reduce((a,b)=>a+b,0)/ids.length;
- const units=familyUnits(g.families)
-   .map(f=>({...f,adults:f.adults.filter(box),children:f.children.filter(box)}))
-   .filter(f=>f.adults.length);
+ const midpoint=ns=>ns.reduce((a,b)=>a+b,0)/ns.length;
+ const M=(x,y)=>' M'+coord(x)+' '+coord(y), H=x=>' H'+coord(x), V=y=>' V'+coord(y);
+ const range=(a,b)=>[Math.min(a,b),Math.max(a,b)];
+ const clearance=8;
+ const units=familyUnits(g.families);
+ const from=new Map(), to=new Map();
  for(const f of units){
-  const adults=f.adults, mid=midpoint(adults), row=Math.max(...adults.map(id=>box(id).r));
-  const pair=adults.length===2, near=pair&&adjacent(...adults), y=lane(row,'start',Math.min(...adults.map(x)),Math.max(...adults.map(x)));
-  let start='';
-  if(pair&&near){
-   const [a,b]=adults.map(box).sort((a,b)=>a.x-b.x);
-   const sy=a.y+BOX_H/2;
-   if(!pairSeen.has(pairKey(...adults)))out.push({d:'M'+(a.x+BOX_W)+' '+sy+' H'+b.x,ids:adults,partner:true,family:f.key});
-   start='M'+mid+' '+sy+' V'+y;pairSeen.add(pairKey(...adults));
-  }else{
-   const portsForFamily=adults.map(id=>({id,cx:bottomX(id,mid<x(id)?-1:1)}));
-   for(const {id,cx} of portsForFamily){
-    const a=box(id);
-    start+=a.r===row?' M'+cx+' '+(a.y+BOX_H)+' V'+y+' H'+mid:descend(a.r,row,cx,mid,a.y+BOX_H,y);
-   }
-   if(pair&&!pairSeen.has(pairKey(...adults))){out.push({d:start,ids:adults,partner:true,family:f.key});pairSeen.add(pairKey(...adults));}
+  f.mid=midpoint(f.adults.map(x));f.row=Math.max(...f.adults.map(id=>box(id).r));
+  f.near=f.adults.length===2&&f.adults.every(id=>box(id).r===f.row)&&Math.abs(x(f.adults[0])-x(f.adults[1]))<=BOX_W+PERSON_GAP+1;
+  if(f.near&&f.children.length){
+   if(!reserved.has(f.row))reserved.set(f.row,[]);
+   reserved.get(f.row).push(f.mid);
   }
-  const generations=new Map();
-  for(const id of f.children){const rank=box(id).r;if(rank<=row)continue;if(!generations.has(rank))generations.set(rank,[]);generations.get(rank).push(id);}
-  // Each family has its own junction; sharing a parent never merges another union's child bus.
-  if(generations.size){
-   if((start&&!pair)||near)out.push({d:start,ids:[...adults,...f.children],family:f.key});
-   for(const [rank,children] of generations){
-    const xs=children.map(x), min=Math.min(...xs), max=Math.max(...xs);
-    const bus=lane(rank-1,'children',Math.min(mid,min),Math.max(mid,max));
-    const turnX=Math.max(min,Math.min(max,mid));
-    let d=rank===row+1?'M'+mid+' '+y+' V'+bus+' H'+turnX:descend(row,rank-1,mid,turnX,y,bus);
-    d+=' M'+min+' '+bus+' H'+max;
-    for(const id of children)d+=' M'+x(id)+' '+bus+' V'+box(id).y;
-    out.push({d,ids:[...adults,...children],family:f.key,junction:[turnX,bus]});
-   }
+  for(const [ids,map] of [[f.adults,from],[f.children,to]])for(const id of ids){
+   if(!map.has(id))map.set(id,[]);map.get(id).push(f);
   }
  }
- // FAM parent groups of more than two do not imply any extra cross-household pair.
- // Render only explicit pair edges from the imported relationship index.
- for(const [a,b] of rel.s)if(!pairSeen.has(pairKey(a,b))){
-  const A=box(a),B=box(b);if(!A||!B)continue;
-  if(adjacent(a,b)){
-   const [S,E]=[A,B].sort((a,b)=>a.x-b.x), y=S.y+BOX_H/2;
-   out.push({d:'M'+(S.x+BOX_W)+' '+y+' H'+E.x,ids:[a,b],partner:true,family:pairKey(a,b)});
+ function port(id,f,top){
+  const list=(top?to:from).get(id).filter(e=>top||!e.near).sort((a,b)=>a.mid-b.mid||a.key.localeCompare(b.key));
+  if(list.length===1)return x(id);
+  const step=Math.min(18,112/(list.length-1));
+  return x(id)+(list.indexOf(f)-(list.length-1)/2)*step;
+ }
+ function lane(row,type,min,max){
+  const prefs=type==='start'?[14,22,30,38]:type==='through'?[46,54,62,70,78]:[70,78,62,54,46];
+  const options=[...new Set([...prefs,14,22,30,38,46,54,62,70,78])];
+  let best=options[0], cost=Infinity;
+  for(const [i,n] of options.entries()){
+   let value=i;
+   for(const [a,b] of occupied.get(row+':'+n)||[]){
+    if(min<b+clearance&&a<max+clearance)value+=100+Math.max(0,Math.min(max,b)-Math.max(min,a));
+   }
+   if(value<cost){best=n;cost=value;}
+  }
+  if(max-min>.01){
+   const k=row+':'+best;
+   if(!occupied.has(k))occupied.set(k,[]);occupied.get(k).push([min,max]);
+  }
+  return bottom(row)+best;
+ }
+ const gaps=g.rows.map(row=>{
+  const cards=row.map(box).sort((a,b)=>a.x-b.x);
+  if(!cards.length)return [[8,W-8]];
+  return [[8,cards[0].x],...cards.slice(1).map((b,i)=>[cards[i].x+BOX_W,b.x]),[cards.at(-1).x+BOX_W,W-8]];
+ });
+ // A cross-generation connector uses a free slot in each between-card corridor.
+ // Reuse a straight column where possible, rather than forcing a bend at every row.
+ function descend(fromRank,toRank,startX,toX,startY,endY,omitFinalH=false){
+  let d=M(startX,startY),cx=startX;
+  for(let row=fromRank+1;row<=toRank;row++){
+   const used=reserved.get(row)||[], candidates=[];
+   for(const [a,b] of gaps[row]){
+    const lo=a+4, hi=b-4;if(hi<lo)continue;
+    const clamp=n=>Math.min(hi,Math.max(lo,n));
+    candidates.push(clamp(cx),clamp(toX),(lo+hi)/2,lo,hi);
+    for(const slot of used)candidates.push(clamp(slot-clearance-.01),clamp(slot+clearance+.01));
+   }
+   const cost=n=>Math.abs(n-cx)+Math.abs(n-toX)*.85+(Math.abs(n-cx)>.002?31:0)
+    +used.reduce((v,k)=>v+(Math.abs(k-n)<clearance?1600+200*(clearance-Math.abs(k-n)):0),0);
+   let next=candidates[0];
+   for(const n of candidates)if(cost(n)<cost(next))next=n;
+   used.push(next);reserved.set(row,used);
+   if(Math.abs(next-cx)>.002){
+    const turn=lane(row-1,'through',...range(cx,next));
+    d+=V(turn)+H(next);
+   }
+   cx=next;
+  }
+  return {d:d+V(endY)+(omitFinalH||Math.abs(cx-toX)<.002?'':H(toX)),cx};
+ }
+ const pairOrigins=new Map();
+ for(const f of units){
+  const {adults,children,mid,row,near}=f, pair=adults.length===2, partnered=adults.length>1;
+  const ids=[...adults,...children], add=(d,opts={})=>out.push({
+   d:d.trim().replace(/ V-?[\d.]+(?= V)/g,'').replace(/ H-?[\d.]+(?= H)/g,''),
+   ids,family:f.key,...opts
+  });
+  const groups=new Map();
+  for(const id of children){
+   const rank=box(id).r;if(rank<=row)continue;
+   if(!groups.has(rank))groups.set(rank,[]);groups.get(rank).push(id);
+  }
+  let y,origin=mid;
+  if(near){
+   const [a,b]=adults.map(box).sort((a,b)=>a.x-b.x), sy=a.y+BOX_H/2;
+   const pairKey=JSON.stringify(adults);
+   if(!pairOrigins.has(pairKey)){add(M(a.x+BOX_W,sy)+H(b.x),{partner:true});pairOrigins.set(pairKey,[]);}
+   const otherStarts=pairOrigins.get(pairKey);
+   if(groups.size){
+    const offsets=[0,-6,6,-10,10];
+    origin+=offsets[otherStarts.length]??0;otherStarts.push(origin);
+   }
+   y=sy;
+  }else if(!partnered){
+   origin=port(adults[0],f,false);y=bottom(row);
   }else{
-   const r=Math.max(A.r,B.r), end=lane(r,'start',Math.min(x(a),x(b)),Math.max(x(a),x(b)));
-   const d=(A.r===r?'M'+x(a)+' '+(A.y+BOX_H)+' V'+end+' H'+x(b):descend(A.r,r,x(a),x(b),A.y+BOX_H,end))+
-    (B.r===r?' M'+x(b)+' '+end+' V'+(B.y+BOX_H):descend(B.r,r,x(b),x(a),B.y+BOX_H,end));
-   out.push({d,ids:[a,b],partner:true,family:pairKey(a,b)});
+   const parents=adults.map(id=>({id,cx:port(id,f,false)}));
+   // Foreign generations reach the same union via separate, local corridors.
+   const incoming=parents.map(({id,cx})=>{
+    const a=box(id);
+    return a.r===row?{d:M(cx,bottom(row)),cx}:descend(a.r,row,cx,mid,a.y+BOX_H,bottom(row),true);
+   });
+   const arrivals=incoming.map(r=>r.cx);
+   y=lane(row,'start',Math.min(...arrivals),Math.max(...arrivals));
+   for(const r of incoming)add(r.d+V(y),{ids:adults,partner:pair});
+   origin=Math.max(Math.min(...arrivals),Math.min(Math.max(...arrivals),mid));
+   add(M(Math.min(...arrivals),y)+H(Math.max(...arrivals)),{ids:adults,partner:pair});
+  }
+  if(!groups.size)continue;
+  if(partnered)add(M(origin,y),{junction:[origin,y]});
+  // One branch per family and generation. A different marriage can never borrow this bus.
+  let previous=null;
+  for(const [rank,kids] of [...groups].sort(([a],[b])=>a-b)){
+   const xs=kids.map(id=>port(id,f,true)), min=Math.min(...xs), max=Math.max(...xs);
+   const target=Math.max(min,Math.min(max,origin));
+   const start=previous||{rank:row,cx:origin,y};
+   const endRank=rank-1;
+   let cx=start.cx, stem='';
+   if(endRank>start.rank){
+    // Route to the last row first; the bus is allocated from the actual arrival column.
+    const arrival=descend(start.rank,endRank,start.cx,target,start.y,bottom(endRank),true);
+    stem=arrival.d;cx=arrival.cx;
+   }
+   const bus=lane(endRank,'children',Math.min(cx,min),Math.max(cx,max));
+   if(!stem)stem=M(cx,start.y);
+   // All branches to later generations can start at this junction, never from a sibling's card.
+   const turn=Math.max(min,Math.min(max,cx));
+   add(stem+V(bus)+H(turn),{ids:[...adults,...kids]});
+   if(min!==max)add(M(min,bus)+H(max),{ids:[...adults,...kids]});
+   for(const [i,id] of kids.entries()){
+    add(M(xs[i],bus)+V(box(id).y),{ids:[...adults,id]});
+    if(xs[i]>min+.002&&xs[i]<max-.002)add(M(xs[i],bus),{ids:[...adults,id],junction:[xs[i],bus]});
+   }
+   if(turn>min+.002&&turn<max-.002&&!xs.some(x=>Math.abs(x-turn)<.002))
+    add(M(turn,bus),{ids:[...adults,...kids],junction:[turn,bus]});
+   previous={rank:endRank,cx:turn,y:bus};
   }
  }
  return out;
@@ -634,7 +697,7 @@ function resolvePhoto(raw,{index,prefix}){
  return null;
 }
 const canvas=q('#canvas'),world=q('#world'),cards=q('#cards'),links=q('#links'), search=q('#search'), hits=q('#hits');
-let data=demoData(), geometry, drawnLinks=[], allLinks, picked=null, root='a', view='full', selected='a', mode='demo', admin=false, stage=0, media=new Map(), x=0,y=0,z=1, fitZ=1;
+let data=demoData(), geometry, drawnLinks=[], pathParts=[], gapPaths=[], detailScale=0, allLinks, picked=null, root='a', view='full', selected='a', mode='demo', admin=false, stage=0, media=new Map(), x=0,y=0,z=1, fitZ=1;
 function status(msg,bad=false){q('#source').textContent=msg;q('#source').classList.toggle('error',bad)}
 function resetFiles(){for(const url of media.values())URL.revokeObjectURL(url);media.clear();q('#photos').value='';}
 const shapes=[
@@ -665,16 +728,17 @@ const life=p=>{
  return p.consented&&p.profile.age||'Nincs megadott évszám';
 };
 function render(){
-  world.style.width=geometry.W+'px';world.style.height=geometry.H+'px';links.setAttribute('viewBox','0 0 '+geometry.W+' '+geometry.H);cards.replaceChildren();links.replaceChildren();
+  world.style.width=geometry.W+'px';world.style.height=geometry.H+'px';links.setAttribute('viewBox','0 0 '+geometry.W+' '+geometry.H);cards.replaceChildren();links.replaceChildren();gapPaths=[];detailScale=0;
   for(const [i,row] of geometry.rows.entries())if(row.length){
     const xs=row.map(id=>geometry.positions.get(id).x),left=Math.min(...xs);
     const label=el('span',{class:'gen'},(i+1)+'. nemzedék');
     label.style.cssText='left:'+left+'px;top:'+(TOP-34+i*ROW_H)+'px;width:'+(Math.max(...xs)+BOX_W-left)+'px';
     cards.append(label);
   }
-  for(const line of drawnLinks){
+  for(const [i,line] of drawnLinks.entries()){
     const active=line.ids.includes(selected);
-    const p=svg('path',{d:line.d,class:(line.partner?'partner ':'')+(active?'active-link':''),'data-ids':JSON.stringify(line.ids),'data-family':line.family||''});links.append(p);
+    const p=svg('path',{d:line.d,class:(line.partner?'partner ':'')+(active?'active-link':''),'data-ids':JSON.stringify(line.ids),'data-family':line.family||''});if(pathParts[i].some(seg=>seg.gaps?.length))gapPaths.push([p,pathParts[i]]);
+    if(pathParts[i].some(seg=>seg.op!=='M'&&seg.max-seg.min>.01))links.append(p);
     if(line.junction){const point=svg('circle',{cx:line.junction[0],cy:line.junction[1],r:3,class:active?'active-link':'','data-ids':JSON.stringify(line.ids),'data-family':line.family||''});links.append(point);}
   }
   for(const [id,pos] of geometry.positions){
@@ -733,7 +797,7 @@ function select(id,move=false,userTap=false,at=null){
  if(userTap&&matchMedia('(max-width:720px)').matches)q('#details').scrollIntoView({block:'nearest'});
 }
 function refreshView(reframe=true){
- picked=null;geometry=layout(projectTree(data,root,view),root);drawnLinks=crossedRoutes(connectorPaths(geometry));
+ picked=null;geometry=layout(projectTree(data,root,view),root);drawnLinks=connectorPaths(geometry);pathParts=prepareCrossings(drawnLinks);
  render();if(reframe)frameBranch();
 }
 function apply(next){
@@ -754,6 +818,13 @@ function frameBranch(){
 }
 function updateTransform(){
  world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')';q('#scale').textContent=Math.round(100*z)+'%';
+ if(z!==detailScale){
+  detailScale=z;
+  for(const [path,parts] of gapPaths)path.setAttribute('d',gappedPath(parts,z));
+  const weight=Math.max(1,Math.min(2.4,.95/z));
+  links.style.setProperty('--line-weight',weight);
+  links.style.setProperty('--junction-size',Math.max(2.1,Math.min(5,2/z))+'px');
+ }
 }
 function zoom(target,cx=canvas.clientWidth/2,cy=canvas.clientHeight/2){
  const n=Math.max(Math.min(fitZ,.22),Math.min(2.5,target));x=cx-(cx-x)*n/z;y=cy-(cy-y)*n/z;z=n;updateTransform();
