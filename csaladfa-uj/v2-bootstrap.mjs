@@ -1,5 +1,5 @@
 import {demoStore,managedStore,pictureBlob} from './v2-store.mjs';
-import {mountEditor} from './v2-editor.mjs?v=9.1';
+import {mountEditor} from './v2-editor.mjs?v=9.2';
 const $=id=>document.getElementById(id);
 const view=window.familyTreeV2View;
 const host=$('v2-editor'),entry=$('v2-open');

@@ -21,6 +21,13 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
  <label id="v2-import-label" class="picker secondary">GEDCOM-import ellenőrzésre<input type="file" id="v2-import" accept=".ged,.gedcom,text/plain"></label><label id="v2-portraits-label" class="picker secondary">Exportált fotómappa kiválasztása<input type="file" id="v2-portraits" webkitdirectory multiple></label></div>
  <section id="v2-import-review" hidden><p id="v2-import-summary"></p><button id="v2-import-use" type="button" class="secondary">Hozzáadás a piszkozathoz</button></section>
  <details><summary>Adatellenőrzés és hiányzó adatok</summary><p id="v2-audit"></p><div id="v2-date-problems"></div></details>
+ <details id="v2-visibility">
+  <summary>Családi láthatóság és hozzájárulás</summary>
+  <p id="v2-visibility-count" role="status"></p>
+  <p>Az itt megjelenő lista csak a szerkesztőknek látható. Élő vagy ismeretlen státuszú személynél csak akkor rögzíts hozzájárulást, ha azt ténylegesen megkaptad.</p>
+  <label>Ellenőrizendő személy <select id="v2-visibility-person"></select></label>
+  <button type="button" class="secondary" id="v2-visibility-open">Adatlap megnyitása</button>
+ </details>
  <div class="v2-columns">
   <form id="v2-person-form"><h3>Személyek és portrék</h3>
    <label>Személy kiválasztása <select id="v2-person"></select></label>
@@ -31,6 +38,8 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
    <label><input id="v2-deceased" type="checkbox"> Az elhunyt státusz igazolt</label>
    <label><input id="v2-approved" type="checkbox"> Az adatlapot ellenőriztem, megjelenhet</label>
    <label><input id="v2-consent" type="checkbox"> Az érintett hozzájárulását megkaptam</label>
+   <p id="v2-person-visibility" aria-live="polite"></p>
+   <button type="button" class="secondary" id="v2-visibility-stage">Csak a láthatóság rögzítése a piszkozatban</button>
    <label>Portré kiválasztása <input type="file" id="v2-photo" accept="image/jpeg,image/png,image/webp"></label>
    <p id="v2-photo-info"></p><button type="submit" class="secondary">Személy rögzítése a piszkozatban</button>
   </form>
@@ -55,10 +64,37 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
   options(field('family'),doc.families.map(f=>[f.sourceId,f.adults.map(a=>doc.people.find(p=>p.id===a)?.name||a).join(' és ')+' ('+f.sourceId+')']),'Új családi ág',fi);
   for(const id of ['adult-a','adult-b'])options(field(id),people,'Nincs megadva');
   options(field('children'),people);
-  showPerson();showFamily();showAudit();
+  showAudit();showPerson();showFamily();showVisibility();
+ }
+ let issues=new Set();
+ const restricted=p=>p.restricted===true||p.hiddenSource===true||!!p.resn;
+ const familyVisible=p=>p.approved===true&&(p.living===false||p.consent===true)&&!restricted(p);
+ function visibilityReason(p){
+  if(restricted(p))return 'a forrás korlátozza';
+  if(issues.has(p.id))return 'ellenőrizendő dátum';
+  if(p.living!==false&&p.consent!==true)return 'nincs rögzített hozzájárulás';
+  if(!p.approved)return 'jóváhagyásra vár';
+  return 'látható a családi nézetben';
+ }
+ function showVisibility(){
+  const target=field('visibility-person'), selected=target.value;
+  const visible=doc.people.filter(familyVisible).length;
+  field('visibility-count').textContent=visible+' / '+doc.people.length+' adatlap látható a családi nézetben a piszkozat szerint. A változásokat a Változtatások mentése gomb véglegesíti.';
+  const needs=doc.people.filter(p=>!familyVisible(p)||issues.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name,'hu')||a.id.localeCompare(b.id));
+  options(target,needs.map(p=>[p.id,viewName(p)+' · '+visibilityReason(p)]),needs.length?'Válassz személyt':'Nincs ellenőrizendő adatlap',selected);
+  if(!target.value)target.value='';
+  field('visibility-open').disabled=!target.value;
+ }
+ function checkVisibility(old,next,check){
+  if(next.approved&&(!old||!familyVisible(old)||!old.approved)){
+   if(restricted(next))throw Error('A forrás által korlátozott adatlap nem tehető láthatóvá.');
+   if(check.has(next.id))throw Error('Ellenőrizetlen dátummal az adatlap nem tehető láthatóvá.');
+   if(next.living!==false&&next.consent!==true)throw Error('A láthatósághoz előbb az érintett tényleges hozzájárulása szükséges.');
+  }
  }
  function showAudit(){
   const summary=auditDocument(doc), problems=new Set([...summary.reversedDates,...summary.invalidDates.map(p=>p.id)]);
+  issues=problems;
   field('audit').textContent=summary.missingBirth+' hiányzó születési dátum; '+summary.missingDeath+' hiányzó halálozási dátum; '+problems.size+' ellenőrzendő dátumú adatlap.';
   const host=field('date-problems');host.replaceChildren();
   for(const id of problems){
@@ -72,6 +108,8 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
   const p=doc.people.find(p=>p.id===field('person').value);
   for(const [k,key] of [['name','name'],['birth','birthDate'],['death','deathDate'],['city','city']])field(k).value=p?.[key]||'';
   field('photo').value='';field('deceased').checked=p?.living===false;field('approved').checked=!!p?.approved;field('consent').checked=!!p?.consent;
+  field('person-visibility').textContent=p?('Családi láthatóság: '+visibilityReason(p)+'.'):'';
+  field('visibility-stage').disabled=!p;
  }
  function showFamily(){
   const f=doc.families.find(f=>f.sourceId===field('family').value);
@@ -93,6 +131,25 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
   choices();await apply(doc,{edit:true,uploads});status('Mentett változat betöltve.');
  }
  field('person').onchange=showPerson;field('family').onchange=showFamily;
+ field('visibility-person').onchange=()=>{field('visibility-open').disabled=!field('visibility-person').value;};
+ field('visibility-open').onclick=()=>{
+  const id=field('visibility-person').value;if(!id||busy)return;
+  field('person').value=id;showPerson();field('approved').focus();
+ };
+ field('visibility-stage').onclick=async()=>{
+  if(busy)return;
+  const id=field('person').value,old=doc.people.find(p=>p.id===id);if(!old)return;
+  busy=true;
+  try{
+   const next=structuredClone(doc),p=next.people.find(p=>p.id===id);
+   p.approved=field('approved').checked;p.consent=field('consent').checked;
+   checkVisibility(old,p,issues);
+   if(p.approved===old.approved&&p.consent===old.consent){status('A láthatóság nem változott.');return;}
+   await apply(next,{edit:true,uploads});
+   doc=next;dirty=true;choices(id,field('family').value);
+   status('A láthatóság a piszkozatban módosult. Az adatlap többi mezője változatlan. A véglegesítéshez mentsd el.');
+  }catch(e){status(e.message,true);}finally{busy=false;}
+ };
  field('close').onclick=()=>{if(busy||(dirty&&!confirm('Elveted a nem mentett változtatásokat?')))return;host.hidden=true;close?.();};
  field('reload').onclick=()=>{if(busy||(dirty&&!confirm('Elveted a nem mentett változtatásokat?')))return;start().catch(e=>status(e.message,true));};
  field('person-form').onsubmit=async ev=>{
@@ -109,6 +166,7 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
    if(old&&old.name!==name){delete p.given;delete p.surname;delete p.nameGedcom;}
    if(old)next.people[next.people.indexOf(old)]=p;else next.people.push(p);
    const check=valid(next), before=auditDocument(doc);
+   checkVisibility(old,p,new Set([...check.reversedDates,...check.invalidDates.map(q=>q.id)]));
    if(check.reversedDates.includes(id)&&(!before.reversedDates.includes(id)||birthDate!==old?.birthDate||deathDate!==old?.deathDate))throw Error('A halálozás nem lehet a születés előtt.');
    if(check.invalidDates.some(p=>p.id===id)&&(!before.invalidDates.some(p=>p.id===id)||birthDate!==old?.birthDate||deathDate!==old?.deathDate))throw Error('A dátum nem értelmezhető.');
    const file=field('photo').files[0];
@@ -134,7 +192,7 @@ export async function mountEditor(host,{api,apply,close,matchPortraits,local=fal
   if(busy||!dirty)return;busy=true;
   try{
    valid(doc);const saved=await api.save(doc,revision,uploads);
-   revision=saved.revision;doc=saved.document;uploads=new Map();dirty=false;await apply(doc,{edit:true,uploads});status(caption.saved+' Verzió: '+revision+'.');
+   revision=saved.revision;doc=saved.document;uploads=new Map();dirty=false;await apply(doc,{edit:true,uploads});choices(field('person').value,field('family').value);status(caption.saved+' Verzió: '+revision+'.');
   }catch(e){status(e.message,true);}finally{busy=false;}
  };
  field('export').onclick=()=>{

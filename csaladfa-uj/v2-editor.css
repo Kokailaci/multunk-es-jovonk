@@ -10,3 +10,5 @@
 .v2-columns select,.v2-columns input:not([type=checkbox]){width:100%;margin:.2rem 0;padding:.3rem;color:#322619;background:#fff2d6;border:1px solid #a47746}
 .v2-columns button{margin-top:.65rem}
 @media(max-width:720px){.v2-columns{grid-template-columns:1fr}}
+#v2-visibility{margin:.8rem 0 1rem}
+#v2-visibility select{max-width:100%;margin:.25rem .4rem;padding:.3rem;color:#322619;background:#fff2d6;border:1px solid #a47746}
