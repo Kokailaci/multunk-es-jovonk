@@ -1,6 +1,6 @@
 import {fillMissingPreviews} from './photo-preview.mjs';
 const status=document.querySelector('#status'),start=document.querySelector('#start'),stop=document.querySelector('#stop');
-const db=window.supabase?.createClient('https://ociheckltzizunicgako.supabase.co','sb_publishable_BciYZEB3FpwdM1645w_7IA_aAgJXP_6');
+const db=window.supabase?.createClient('https://ociheckltzizunicgako.supabase.co','sb_publishable_BciYZEB3FpwdM1645w_7IA_aAgJXP_6',{auth:{storageKey:'multunk-es-jovonk-auth'}});
 let run=null,allowed=false;
 stop.addEventListener('click',()=>{if(run)run.stop=true;stop.disabled=true;});
 async function authorize(){
