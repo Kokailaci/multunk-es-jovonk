@@ -106,6 +106,7 @@ class FamilyHome extends HTMLElement {
     }catch{if(this.#active(n))window.familyHomeStart.fail();return;}
     const wrap=document.createElement('div');wrap.className='approved-home';
     wrap.innerHTML=markup; // Trusted build-time HTML only. Dynamic captions use textContent.
+    wrap.querySelector('.main-nav a[href="#kezdolap"]')?.setAttribute('aria-current','page');
     const style=document.createElement('style');style.textContent=sheets+'\n'+creditStyle;this.#root.append(style,wrap);
     const footer=wrap.querySelector('footer');
     const imprint=document.createElement('span');imprint.className='home-credit';imprint.hidden=true;

@@ -1,3 +1,5 @@
+import {previewName,writePreview} from './photo-preview.mjs';
+export {previewName,writePreview};
 const node=(tag,text,host)=>{const x=document.createElement(tag);if(text!=null)x.textContent=text;host?.append(x);return x};
 const action=(text,host,fn)=>{const b=node('button',text,host);b.type='button';b.addEventListener('click',fn);return b};
 const imageFile=f=>Boolean(f?.id&&typeof f.name==='string'&&!f.name.includes('/')&&/\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(f.name));
@@ -7,13 +9,17 @@ const folderOf=r=>String(r.year)+(Number(r.meeting_no)===1?'':'-'+r.meeting_no);
 const safeCover=(path,folder)=>typeof path==='string'&&path.startsWith(folder+'/')&&!path.slice(folder.length+1).includes('/');
 const show=(text,element)=>{element.textContent=text};
 const assertResult=({data,error})=>{if(error)throw error;return data};
+const fileName=name=>(name||'csaladi-fenykep').replace(/[\\/\u0000-\u001f]/g,'-');
+function saveOriginal(href,name){
+ const a=node('a',null,document.body);a.href=href;a.download=fileName(name);a.click();a.remove();
+}
 
 export function observeHeader(header=document.querySelector('header')){
  if(!header)return;
  const sync=()=>document.documentElement.style.setProperty('--family-header-offset',Math.ceil(header.getBoundingClientRect().height+12)+'px');
  sync();new ResizeObserver(sync).observe(header);
 }
-export function mountAlbumList(host,{rows,bucket,label,open,role,filter=()=>true}){
+export function mountAlbumList(host,{rows,bucket,previewBucket,label,open,role,filter=()=>true}){
  const prior=host.querySelector('input')?.value??'',yearPrior=host.querySelector('select')?.value??'';
  const state={active:true,urls:new Set(),observer:null,generation:0};
  const meta=new Map();
@@ -60,7 +66,7 @@ export function mountAlbumList(host,{rows,bucket,label,open,role,filter=()=>true
     show(data.count+' fénykép'+(r.state==='unknown'?' · Eseményrészletek hiányosak':''),badge);
     const candidates=[...new Set([safeCover(r.cover_path,folder)?r.cover_path:null,data.firstPath].filter(Boolean))];
     for(const path of candidates){
-     const result=await bucket.download(path);
+     const result=await (previewBucket?previewBucket.download(previewName(path)):bucket.download(path));
      if(!live())return;
      if(result.error||!result.data)continue;
      const url=URL.createObjectURL(result.data);state.urls.add(url);
@@ -122,15 +128,14 @@ export function mountPhotoDialog(dialog,{load}){
  img.addEventListener('touchcancel',()=>{touchStart=null});
  prev.addEventListener('click',()=>step(-1));next.addEventListener('click',()=>step(1));
  save.addEventListener('click',()=>{if(!img.getAttribute('src')||save.disabled)return;
-  const p=gallery[index],a=node('a',null,document.body);
-  a.href=img.src;a.download=(p.name||'csaladi-fenykep').replace(/[\\/\u0000-\u001f]/g,'-');a.click();a.remove();
+  saveOriginal(img.src,gallery[index]?.name);
  });
  return {
    open(list,at=0){if(!list?.[at])return;gallery=list;index=at;if(!dialog.open){launcher=document.activeElement;dialog.showModal();}void showSlide();},
    reset(){if(dialog.open)dialog.close();else release();}
  };
 }
-export function mountGallery({row,grid,status,cover,bucket,zoom,onCover,onDelete,attribution,active=()=>true}){
+export function mountGallery({row,grid,status,cover,bucket,previewBucket,zoom,onCover,onDelete,attribution,active=()=>true}){
  const owner=grid.parentElement, controls=node('div',null,owner);controls.className='album-page-actions';
  const more=action('További fényképek',controls,()=>void loadBatch());more.hidden=true;
  const startedEpoch=Symbol(), urls=new Set(), files=[];
@@ -171,9 +176,13 @@ export function mountGallery({row,grid,status,cover,bucket,zoom,onCover,onDelete
   const look=action('Betöltés…',slot,()=>zoom(files,files.indexOf(file)));look.disabled=true;look.className='album-photo-open';
   const state=node('span','',slot);state.className='album-state';
   if(attribution){const by=node('small',file.uploader?'Feltöltötte: '+file.uploader:'Feltöltő nem ismert',slot);by.className='album-uploader';file.onAttribution=()=>show(file.uploader?'Feltöltötte: '+file.uploader:'Feltöltő nem ismert',by);}
-  const tryLoad=async()=>{if(!live())return;retry.hidden=true;look.disabled=true;show('Betöltés…',look);
+  let originalAvailable=false;
+  const tryLoad=async()=>{if(!live())return;retry.hidden=true;fallback.hidden=true;look.disabled=true;show('Betöltés…',look);
+   originalAvailable=Boolean(previewBucket);
    try{
-    const blob=await file.load();if(!live())return;if(!blob)throw Error();
+    const blob=previewBucket?assertResult(await previewBucket.download(previewName(file.path))):await file.load();
+    if(!live())return;if(!blob)throw Error();
+    originalAvailable=true;
     // Count a photo only once it decodes; all original downloads remain an explicit dialog request.
     const original=URL.createObjectURL(blob);
     const img=node('img');img.alt='Családi fénykép';img.decoding='async';img.src=original;
@@ -201,9 +210,22 @@ export function mountGallery({row,grid,status,cover,bucket,zoom,onCover,onDelete
    if(coverPath===file.path){coverPath=null;cover.replaceChildren();cover.hidden=true;}
    if(file.shown){shown--;file.shown=false;}
    if(!file.failed){failed++;file.failed=true;}
-   show('A fénykép nem tölthető be.',state);show('Fénykép nem érhető el',look);retry.hidden=false;setMessage();
+   show(originalAvailable?'Az előnézet hiányzik. Az eredeti fájl külön letölthető.':'A fénykép nem tölthető be.',state);
+   show(originalAvailable?'Előnézet nem érhető el':'Fénykép nem érhető el',look);
+   fallback.hidden=!originalAvailable;retry.hidden=false;setMessage();
   }
   const retry=action('Újrapróbálás',slot,()=>void tryLoad());retry.className='album-photo-retry';retry.hidden=true;
+  const fallback=action('Eredeti letöltése',slot,async()=>{
+   if(!live()||!originalAvailable)return;
+   fallback.disabled=true;
+   try{
+    const blob=await file.load();if(!live())return;if(!blob)throw Error();
+    const href=URL.createObjectURL(blob);
+    try{saveOriginal(href,file.name);}finally{setTimeout(()=>URL.revokeObjectURL(href),30000);}
+   }catch{if(live())show('Az eredeti fájl letöltése nem sikerült. Próbáld újra.',state);}
+   finally{if(live())fallback.disabled=false;}
+  });
+  fallback.hidden=true;
   if(onCover)action(row.cover_path===file.path?'Borítókép ✓':'Borítókép',slot,()=>onCover(file));
   if(onDelete)action('Törlés',slot,()=>onDelete(file));
   await tryLoad();
@@ -225,7 +247,7 @@ export function mountGallery({row,grid,status,cover,bucket,zoom,onCover,onDelete
    }
    if(displayed===0&&safeCover(row.cover_path,folder)){
     const ref=files.find(f=>f.path===row.cover_path);
-    if(ref&&files.indexOf(ref)>=24)void ref.load().then(blob=>{
+    if(ref&&files.indexOf(ref)>=24)void (previewBucket?previewBucket.download(previewName(ref.path)).then(assertResult):ref.load()).then(blob=>{
      if(!live()||!blob)return;const url=URL.createObjectURL(blob);urls.add(url);placeCover(ref,url);
     }).catch(()=>{});
    }
